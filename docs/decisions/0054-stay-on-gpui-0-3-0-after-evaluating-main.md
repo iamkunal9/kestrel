@@ -70,3 +70,4 @@ Keep `gpui` and `gpui_platform` at `=0.3.0` from crates.io. Compare builds by in
 ## Sources
 - GPUI `main` `b3503fcd910f715554969a4750b737d0d81e1654`; PR #648; `crates/gpui/src/window/replay.rs` (`ViewCacheKey`), `release_notes/breaking/image-decoder.md`; https://github.com/zed-industries/gpui/blob/main/CONTRIBUTING.md
 - Bench output of 2026-12-20 (`KESTREL_SCROLL_BENCH=1|static|reuse`, `proc_pid_rusage` `RUSAGE_INFO_V6`); migration patch `/tmp/kgp/gpui-main-migration.patch`; phase timers on branch `kestrel/instrument` of the local clone `/tmp/gpui-src`.
+- Upstream discussion: https://github.com/zed-industries/gpui/discussions/864
