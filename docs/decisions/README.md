@@ -10,7 +10,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0004](0004-macos-first-platform-abstraction.md) | macOS first, OS code behind a platform abstraction | Accepted | 2026-12-19 |
 | [0005](0005-modular-feature-modules.md) | Feature modules with a static registry | Accepted | 2026-12-19 |
 | [0006](0006-stitch-design-system.md) | Stitch design system as the single source of UI tokens | Accepted | 2026-12-19 |
-| [0007](0007-product-name-kestrel.md) | Product name: Kestrel (working name) | Proposed | 2026-12-19 |
+| [0007](0007-product-name-kestrel.md) | Product name: Kestrel (working name) | Accepted | 2026-12-19 |
 | [0008](0008-display-aware-notch-layout.md) | Display-aware placement: notch, safe area, per-screen geometry | Accepted | 2026-12-19 |
 | [0009](0009-gpui-crates-io-pinned.md) | GPUI 0.3.0 from crates.io, pinned, minimal features, hand-built components | Accepted | 2026-12-19 |
 | [0010](0010-workspace-layout-module-traits.md) | Cargo workspace layout and the Module trait | Accepted | 2026-12-19 |

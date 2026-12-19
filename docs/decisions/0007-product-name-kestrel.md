@@ -1,6 +1,6 @@
 # 0007. Product name: Kestrel (working name)
 
-- **Status:** Proposed
+- **Status:** Accepted (2026-12-19: user asked to proceed with the recommended defaults)
 - **Date:** 2026-12-19
 
 ## Context
