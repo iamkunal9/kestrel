@@ -2,10 +2,19 @@
 //!
 //! Writes are debounced (~200 ms) and done on the background executor, so toggling a
 //! checkbox never blocks the main thread on disk I/O (review M8).
+//!
+//! Reads on render paths borrow ([`settings_ref`]) or use the typed per-module cache
+//! ([`module_settings`]); neither clones the whole `Settings` nor re-parses JSON per
+//! frame (ADR-0048).
 
 use gpui::{App, AppContext, Global, Task};
 use kestrel_core::Settings;
+use serde::de::DeserializeOwned;
+use std::any::{Any, TypeId};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(200);
@@ -14,7 +23,12 @@ pub struct AppSettings {
     pub settings: Settings,
     pub path: PathBuf,
     pending_save: Option<Task<()>>,
+    /// Typed module settings parsed from `settings.modules`, keyed by (module id, type).
+    /// Cleared by `update_settings`.
+    typed: RefCell<TypedCache>,
 }
+
+type TypedCache = HashMap<(&'static str, TypeId), Rc<dyn Any>>;
 
 impl Global for AppSettings {}
 
@@ -24,6 +38,7 @@ impl AppSettings {
             settings: Settings::load(&path),
             path,
             pending_save: None,
+            typed: RefCell::default(),
         }
     }
 }
@@ -41,12 +56,35 @@ pub fn settings_ref(cx: &App) -> Option<&Settings> {
     cx.try_global::<AppSettings>().map(|s| &s.settings)
 }
 
+/// A module's typed settings (`settings.modules[id]`), parsed once and shared until the
+/// next `update_settings`. Defaults when the global is missing (tests) or the value does
+/// not parse.
+pub fn module_settings<T: DeserializeOwned + Default + 'static>(
+    id: &'static str,
+    cx: &App,
+) -> Rc<T> {
+    let Some(app) = cx.try_global::<AppSettings>() else {
+        return Rc::new(T::default());
+    };
+    let key = (id, TypeId::of::<T>());
+    if let Some(hit) = app.typed.borrow().get(&key)
+        && let Ok(typed) = hit.clone().downcast::<T>()
+    {
+        return typed;
+    }
+    let typed = Rc::new(app.settings.module::<T>(id));
+    app.typed.borrow_mut().insert(key, typed.clone());
+    typed
+}
+
 /// Mutate, persist (debounced, off the main thread), and re-render open windows.
 pub fn update_settings(cx: &mut App, f: impl FnOnce(&mut Settings)) {
     if !cx.has_global::<AppSettings>() {
         return;
     }
-    f(&mut cx.global_mut::<AppSettings>().settings);
+    let state = cx.global_mut::<AppSettings>();
+    f(&mut state.settings);
+    state.typed.get_mut().clear();
     let task = cx.spawn(async move |cx| {
         cx.background_executor().timer(SAVE_DEBOUNCE).await;
         let Some((snapshot, path)) =

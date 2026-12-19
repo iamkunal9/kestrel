@@ -14,9 +14,10 @@ use crate::store::Clip;
 use chacha20poly1305::aead::{Aead, KeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use serde::{Deserialize, Serialize};
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, HashSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 const MAGIC: &[u8; 8] = b"KCLIPv1\n";
@@ -100,7 +101,15 @@ pub enum Rec {
     Clear { keep_pinned: bool },
 }
 
-fn frame(crypto: &Crypto, rec: &Rec) -> Vec<u8> {
+/// `Rec::Put` by reference, so compaction serializes clips without cloning them. Must
+/// stay wire-identical to `Rec` (tested).
+#[derive(Serialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum RecRef<'a> {
+    Put { clip: &'a Clip },
+}
+
+fn frame(crypto: &Crypto, rec: &impl Serialize) -> Vec<u8> {
     let json = serde_json::to_vec(rec).expect("records always serialize");
     let body = crypto.seal(&json);
     let mut out = Vec::with_capacity(8 + body.len());
@@ -357,19 +366,20 @@ impl Store {
     }
 
     /// Compaction: write `clips` as a fresh log and atomically replace the old one.
-    pub fn rewrite(&mut self, clips: &[Clip]) -> io::Result<()> {
+    /// Frames are streamed through a buffer; neither the clips nor the file are copied.
+    pub fn rewrite<C: Borrow<Clip>>(&mut self, clips: &[C]) -> io::Result<()> {
         fs::create_dir_all(&self.dir)?;
         self.file = None;
         let path = self.log_path();
         let tmp = path.with_extension("log.tmp");
         {
-            let mut f = File::create(&tmp)?;
-            let mut buf = MAGIC.to_vec();
+            let mut out = BufWriter::new(File::create(&tmp)?);
+            out.write_all(MAGIC)?;
             for c in clips {
-                buf.extend(frame(&self.crypto, &Rec::Put { clip: c.clone() }));
+                let rec = RecRef::Put { clip: c.borrow() };
+                out.write_all(&frame(&self.crypto, &rec))?;
             }
-            f.write_all(&buf)?;
-            f.sync_all()?;
+            out.into_inner().map_err(|e| e.into_error())?.sync_all()?;
         }
         fs::rename(&tmp, &path)?;
         self.appended = clips.len();
@@ -576,7 +586,7 @@ mod tests {
         assert!(other.load().is_empty());
         assert_eq!(names_starting(&dir, "clipboard.log.unreadable-").len(), 1);
         // The compaction that follows a load must not delete the old key's blobs.
-        other.rewrite(&[]).unwrap();
+        other.rewrite::<Clip>(&[]).unwrap();
         other.gc_blobs(&HashSet::new());
         assert!(dir.join("clips/a.png.enc").exists());
         fs::remove_dir_all(dir).unwrap();
@@ -629,6 +639,21 @@ mod tests {
         bytes.extend(frame(&c, &Rec::Put { clip: clip(2, "b") }));
         let r = replay(&bytes, &c).unwrap();
         assert_eq!(r.clips.iter().map(|c| c.id).collect::<Vec<_>>(), [2]);
+    }
+
+    #[test]
+    fn borrowed_put_is_wire_identical_to_rec() {
+        let c = clip(3, "same bytes");
+        let borrowed = serde_json::to_vec(&RecRef::Put { clip: &c }).unwrap();
+        let owned = serde_json::to_vec(&Rec::Put { clip: c.clone() }).unwrap();
+        assert_eq!(borrowed, owned);
+        let arcs = vec![std::sync::Arc::new(c)];
+        let dir = tmp_dir("borrowed");
+        let mut s = Store::new(dir.clone(), crypto(9));
+        s.rewrite(&arcs).unwrap();
+        let back = Store::new(dir.clone(), crypto(9)).load();
+        assert_eq!(back.iter().map(|c| c.id).collect::<Vec<_>>(), [3]);
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

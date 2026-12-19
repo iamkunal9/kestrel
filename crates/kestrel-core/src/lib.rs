@@ -9,5 +9,5 @@ pub mod fuzzy;
 pub mod settings;
 
 pub use feed::{FeedItem, FeedKind};
-pub use fuzzy::{Match, score};
+pub use fuzzy::{Match, PreparedQuery, score};
 pub use settings::Settings;

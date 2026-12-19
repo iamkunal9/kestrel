@@ -22,12 +22,13 @@ mod view;
 use gpui::{AnyElement, AnyWindowHandle, App, Global, SharedString, Task, Window};
 use kestrel_core::{FeedItem, FeedKind};
 use kestrel_module_api::shell;
-use kestrel_module_api::{Command, Hotkey, Module, Permission, settings, update_settings};
+use kestrel_module_api::{Command, Hotkey, Module, Permission, module_settings, update_settings};
 use kestrel_platform::clipboard::{self as pb, Access, KeychainError, Payload};
 use persist::{Crypto, Rec};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 pub use store::{Clip, ClipId, Filter, Kind};
@@ -116,13 +117,14 @@ impl ClipboardSettings {
     }
 }
 
-pub fn clip_settings(cx: &App) -> ClipboardSettings {
-    settings(cx).module(ID)
+/// Current settings (parsed once, shared until the next change; ADR-0048).
+pub fn clip_settings(cx: &App) -> Rc<ClipboardSettings> {
+    module_settings(ID, cx)
 }
 
 pub fn set_clip_settings(cx: &mut App, f: impl FnOnce(&mut ClipboardSettings)) {
     let before = clip_settings(cx);
-    let mut s = before.clone();
+    let mut s = (*before).clone();
     f(&mut s);
     update_settings(cx, |all| all.set_module(ID, &s));
     apply_settings(&before, &s, cx);
@@ -142,7 +144,7 @@ pub enum Storage {
 
 enum Op {
     Rec(Rec),
-    Rewrite(Vec<Clip>),
+    Rewrite(Vec<Arc<Clip>>),
     Blob(String, Vec<u8>),
     DeleteBlobs(Vec<String>),
     Gc(HashSet<String>),
@@ -177,6 +179,9 @@ struct ClipState {
     watching: bool,
     _watcher: Option<Task<()>>,
     _session: Option<(pb::SessionWatch, Task<()>)>,
+    /// Re-reads the pasteboard privacy setting whenever permissions are re-checked
+    /// (settings window opened or focused), instead of on every settings render.
+    _access_refresh: Option<gpui::Subscription>,
 }
 
 impl Global for ClipState {}
@@ -245,8 +250,13 @@ pub fn overview(cx: &App) -> Overview {
     }
 }
 
-/// Clips for the quick-paste list (filtered + searched), cloned for rendering.
-pub fn search(filter: Filter, query: &str, limit: usize, cx: &App) -> Vec<Clip> {
+/// Changes whenever the history changes; views key memoised rows on it.
+pub fn generation(cx: &App) -> u64 {
+    state(cx).map_or(0, |s| s.history.generation())
+}
+
+/// Clips for the quick-paste list (filtered + searched), shared with the history.
+pub fn search(filter: Filter, query: &str, limit: usize, cx: &App) -> Vec<Arc<Clip>> {
     state(cx)
         .map(|s| {
             s.history
@@ -259,7 +269,7 @@ pub fn search(filter: Filter, query: &str, limit: usize, cx: &App) -> Vec<Clip> 
         .unwrap_or_default()
 }
 
-pub fn get(id: ClipId, cx: &App) -> Option<Clip> {
+pub fn get(id: ClipId, cx: &App) -> Option<Arc<Clip>> {
     state(cx)?.history.get(id).cloned()
 }
 
@@ -292,6 +302,7 @@ fn start(cx: &mut App) {
         watching: false,
         _watcher: None,
         _session: None,
+        _access_refresh: None,
     });
     if state(cx).is_some_and(|s| s.access == Access::AlwaysDeny) {
         log::warn!("clipboard: pasteboard access is denied in Privacy & Security");
@@ -305,8 +316,16 @@ fn start(cx: &mut App) {
             cx.update(ensure_watcher);
         }
     });
+    let access_refresh = kestrel_module_api::permissions::on_permissions_changed(cx, |cx| {
+        let before = state(cx).map(|s| s.access);
+        refresh_access(cx);
+        if state(cx).map(|s| s.access) != before {
+            cx.refresh_windows();
+        }
+    });
     if let Some(st) = cx.try_global_mut::<ClipState>() {
         st._session = Some((session, resume));
+        st._access_refresh = Some(access_refresh);
     }
     load_storage(cx);
     ensure_watcher(cx);
@@ -404,10 +423,19 @@ fn finish_loading(loaded: Loaded, cx: &mut App) {
     st.loading = false;
     match loaded {
         Ok((crypto, mut store, clips)) => {
-            let ram: Vec<Clip> = st.history.iter().cloned().collect();
-            st.history.restore(merge_ram_clips(clips, ram));
-            st.history
+            let ram: Vec<Clip> = st.history.iter().map(|c| (**c).clone()).collect();
+            // Compact only when it removes something: records the log no longer needs,
+            // or clips from RAM that are not on disk yet. Rewriting (and fsyncing) the
+            // whole log on every launch is wasted I/O (ADR-0048).
+            let records = store.appended;
+            let on_disk = clips.len();
+            let had_ram = !ram.is_empty();
+            let evicted = st.history.restore(merge_ram_clips(clips, ram));
+            let pruned = st
+                .history
                 .prune(now(), settings.retention_secs(), CONCEALED_TTL_SECS);
+            let worthwhile =
+                had_ram || !evicted.is_empty() || !pruned.is_empty() || records > on_disk + 32;
             let (tx, rx) = async_channel::unbounded::<Op>();
             cx.background_executor()
                 .spawn(async move {
@@ -421,7 +449,12 @@ fn finish_loading(loaded: Loaded, cx: &mut App) {
             st.writer = Some(tx);
             st.storage = Storage::Encrypted;
             st.retryable = false;
-            compact(cx);
+            if worthwhile {
+                compact(cx);
+            } else {
+                st.appends = records.saturating_sub(on_disk);
+                gc_blobs(cx);
+            }
         }
         Err(e) => {
             log::warn!("clipboard: history is RAM-only ({e})");
@@ -524,22 +557,35 @@ fn compact(cx: &mut App) {
         return;
     };
     st.appends = 0;
-    let live: Vec<Clip> = st
+    let live: Vec<Arc<Clip>> = st
         .history
         .iter()
         .filter(|c| persistable(c, &settings))
         .cloned()
         .collect();
-    let blobs: HashSet<String> = st.history.iter().flat_map(persist::blob_names).collect();
     send(cx, Op::Rewrite(live));
+    gc_blobs(cx);
+}
+
+/// Delete blob files no clip in history refers to.
+fn gc_blobs(cx: &mut App) {
+    let Some(st) = state(cx) else { return };
+    let blobs: HashSet<String> = st
+        .history
+        .iter()
+        .flat_map(|c| persist::blob_names(c))
+        .collect();
     send(cx, Op::Gc(blobs));
 }
 
-fn drop_clips(evicted: Vec<Clip>, cx: &mut App) {
+fn drop_clips(evicted: Vec<Arc<Clip>>, cx: &mut App) {
     if evicted.is_empty() {
         return;
     }
-    let names: Vec<String> = evicted.iter().flat_map(persist::blob_names).collect();
+    let names: Vec<String> = evicted
+        .iter()
+        .flat_map(|c| persist::blob_names(c))
+        .collect();
     for c in &evicted {
         record(cx, Rec::Del { id: c.id });
     }
@@ -882,7 +928,7 @@ fn insert(new: NewClip, blobs: Vec<(String, Vec<u8>)>, cx: &mut App) {
             send(cx, Op::Blob(name, bytes));
         }
         if persistable(&c, &settings) {
-            record(cx, Rec::Put { clip: c });
+            record(cx, Rec::Put { clip: (*c).clone() });
         }
     }
     drop_clips(pushed.evicted, cx);
@@ -1059,7 +1105,7 @@ pub fn toggle_pin(id: ClipId, cx: &mut App) {
                 if settings.persist_history {
                     record(cx, Rec::Pin { id, on });
                 } else if on {
-                    record(cx, Rec::Put { clip: c });
+                    record(cx, Rec::Put { clip: (*c).clone() });
                 } else {
                     record(cx, Rec::Del { id });
                 }
@@ -1085,7 +1131,7 @@ pub fn clear(include_pinned: bool, cx: &mut App) {
         return;
     };
     let gone = st.history.clear(!include_pinned);
-    let names: Vec<String> = gone.iter().flat_map(persist::blob_names).collect();
+    let names: Vec<String> = gone.iter().flat_map(|c| persist::blob_names(c)).collect();
     if include_pinned {
         send(cx, Op::Wipe);
     } else {

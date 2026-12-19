@@ -7,7 +7,7 @@ use gpui::{
     Render, SharedString, StatefulInteractiveElement, Styled, TitlebarOptions, Window,
     WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, px, size,
 };
-use kestrel_module_api::{ModuleRegistry, set_module_enabled, settings, update_settings};
+use kestrel_module_api::{ModuleRegistry, set_module_enabled, settings_ref, update_settings};
 use kestrel_platform::{Permission, permissions};
 use kestrel_ui::components::{
     ButtonKind, Tone, badge, button, checkbox, icon, icon_tile, keycap, list_group, list_row,
@@ -22,7 +22,7 @@ impl Global for OnboardingState {}
 
 /// Open on first launch only.
 pub fn open_if_first_run(cx: &mut App) {
-    if !settings(cx).onboarded {
+    if !settings_ref(cx).is_some_and(|s| s.onboarded) {
         open(cx);
     }
 }
@@ -49,6 +49,9 @@ pub fn open(cx: &mut App) {
         focus: true,
         show: true,
         is_resizable: false,
+        // No 30 fps cap while inactive or in Low Power Mode (ADR-0049).
+        inactive_frame_interval: None,
+        low_power_frame_interval: None,
         ..Default::default()
     };
     let opening = cx.open_window(options, |window, cx| {
@@ -145,10 +148,13 @@ impl Render for Onboarding {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::get(cx);
         let c = t.colors;
-        let s = settings(cx);
         let hotkey = kestrel_module_api::shell::hotkey_label("app.toggle_popover", cx);
         let bundled = kestrel_platform::login_item::bundle_id().is_some();
         let modules = ModuleRegistry::all(cx);
+        let enabled: Vec<bool> = modules
+            .iter()
+            .map(|m| settings_ref(cx).is_none_or(|s| s.is_enabled(m.id())))
+            .collect();
         let perms = self.permissions(&t, cx);
 
         let menu_bar_hint = div()
@@ -238,7 +244,7 @@ impl Render for Onboarding {
                     .child(section_title(&t, "Modules"))
                     .child(list_group(&t).children(modules.iter().enumerate().map(|(i, m)| {
                         let id = m.id();
-                        let enabled = s.is_enabled(id);
+                        let enabled = enabled[i];
                         div()
                             .id(SharedString::from(format!("onb-module-{id}")))
                             .cursor_pointer()
