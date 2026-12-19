@@ -1,8 +1,8 @@
 //! Services the app shell provides to modules without modules depending on the app:
-//! paste into the previously focused app, open settings, close the popover, and the
-//! native view of a GPUI window for platform overlay tweaks.
+//! paste into the previously focused app, open settings, close the popover, flush
+//! module data on quit, and the native view of a GPUI window for platform overlay tweaks.
 
-use gpui::{App, Global, Window};
+use gpui::{App, Global, Task, Window};
 use kestrel_platform::{AppInfo, input};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::rc::Rc;
@@ -65,8 +65,90 @@ pub enum PasteMode {
     Restore,
 }
 
+/// Why an automatic ⌘V was not sent. The written content stays on the clipboard.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PasteError {
+    /// No app to paste into is known.
+    NoTarget,
+    /// The target did not come to the front, or another app took focus meanwhile.
+    TargetNotFrontmost,
+    /// Something else was copied after our write: pasting would insert that instead.
+    ClipboardChanged,
+    /// Posting the keystroke failed (usually missing Accessibility permission).
+    Platform(String),
+}
+
+impl std::fmt::Display for PasteError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NoTarget => f.write_str("no app to paste into"),
+            Self::TargetNotFrontmost => f.write_str("the target app is not frontmost"),
+            Self::ClipboardChanged => f.write_str("the clipboard changed before pasting"),
+            Self::Platform(e) => f.write_str(e),
+        }
+    }
+}
+
+/// How long to wait for the target to become frontmost before giving up.
+const ACTIVATE_TIMEOUT: Duration = Duration::from_millis(600);
+const ACTIVATE_POLL: Duration = Duration::from_millis(30);
+/// Settle time after activation so the target's window is key when ⌘V arrives.
+const KEY_SETTLE: Duration = Duration::from_millis(90);
+
+/// Bring `target` to the front and post ⌘V, after the caller wrote to the clipboard
+/// (`written` is the change count that write returned). Immediately before posting it
+/// checks that `target` is the frontmost app and the clipboard still holds our write;
+/// otherwise nothing is posted (ADR-0057). Every Kestrel paste goes through here.
+pub fn paste_written(
+    written: isize,
+    target: Option<AppInfo>,
+    cx: &mut App,
+) -> Task<Result<(), PasteError>> {
+    let Some(target) = target else {
+        return Task::ready(Err(PasteError::NoTarget));
+    };
+    input::activate_app(target.pid);
+    cx.spawn(async move |cx| {
+        let timer = |d| cx.background_executor().timer(d);
+        timer(KEY_SETTLE).await;
+        let started = std::time::Instant::now();
+        while front_pid() != Some(target.pid) && started.elapsed() < ACTIVATE_TIMEOUT {
+            timer(ACTIVATE_POLL).await;
+        }
+        check_paste(
+            target.pid,
+            front_pid(),
+            written,
+            input::pasteboard_change_count(),
+        )?;
+        input::post_paste().map_err(|e| PasteError::Platform(e.0))
+    })
+}
+
+fn front_pid() -> Option<i32> {
+    input::frontmost_app().map(|a| a.pid)
+}
+
+/// The last gate before ⌘V: right app in front, clipboard unchanged since our write.
+fn check_paste(
+    target: i32,
+    front: Option<i32>,
+    written: isize,
+    now: isize,
+) -> Result<(), PasteError> {
+    if front != Some(target) {
+        return Err(PasteError::TargetNotFrontmost);
+    }
+    if now != written {
+        return Err(PasteError::ClipboardChanged);
+    }
+    Ok(())
+}
+
 /// Paste `text` into the previously focused app: write it (marked as Kestrel's own so
-/// history does not record a duplicate), re-activate that app, then post ⌘V.
+/// history does not record a duplicate), re-activate that app, then post ⌘V through
+/// [`paste_written`] (which refuses if focus or the clipboard changed meanwhile; the
+/// text then stays copied).
 ///
 /// Restore mode only puts back plain text (≤ 1 MB). Anything richer (images, files, rich
 /// text, concealed items) is left alone rather than restored lossily, and the restore
@@ -77,16 +159,10 @@ pub fn paste_text(text: String, mode: PasteMode, cx: &mut App) {
         .then(|| kestrel_platform::clipboard::plain_text(1 << 20))
         .flatten();
     let written = input::write_text(&text, true);
-    if let Some(app) = &target {
-        input::activate_app(app.pid);
-    }
+    let paste = paste_written(written, target, cx);
     cx.spawn(async move |cx| {
-        // Give the target app a moment to become key before the keystroke arrives.
-        cx.background_executor()
-            .timer(Duration::from_millis(90))
-            .await;
-        if let Err(err) = input::post_paste() {
-            log::warn!("paste: {err}");
+        if let Err(err) = paste.await {
+            log::warn!("paste: {err}; text left on the clipboard");
             return;
         }
         if let Some(prev) = previous_text {
@@ -103,8 +179,44 @@ pub fn paste_text(text: String, mode: PasteMode, cx: &mut App) {
 
 /// Restore only if the clipboard still holds what we wrote (the user did not copy
 /// something else in the meantime).
-fn should_restore(written: isize, now: isize) -> bool {
+pub fn should_restore(written: isize, now: isize) -> bool {
     written == now
+}
+
+// ---------------------------------------------------------------- quit flush
+
+type FlushFn = Rc<dyn Fn(&mut App) -> Task<()>>;
+
+/// Work modules must finish before the process exits (queued disk writes).
+#[derive(Default)]
+struct QuitFlushers(Vec<(&'static str, FlushFn)>);
+impl Global for QuitFlushers {}
+
+/// Register (or replace, by `id`) a flush that runs when the app quits. The returned
+/// task should complete once the module's pending writes are durable.
+pub fn on_quit_flush(
+    id: &'static str,
+    flush: impl Fn(&mut App) -> Task<()> + 'static,
+    cx: &mut App,
+) {
+    let list = &mut cx.default_global::<QuitFlushers>().0;
+    list.retain(|(k, _)| *k != id);
+    list.push((id, Rc::new(flush)));
+}
+
+/// Start every registered flush; the future completes when all have. The shell awaits
+/// it from `on_app_quit` (GPUI bounds quit handlers by its shutdown timeout).
+pub fn flush_for_quit(cx: &mut App) -> impl std::future::Future<Output = ()> + use<> {
+    let flushers: Vec<FlushFn> = cx
+        .try_global::<QuitFlushers>()
+        .map(|f| f.0.iter().map(|(_, f)| f.clone()).collect())
+        .unwrap_or_default();
+    let tasks: Vec<Task<()>> = flushers.iter().map(|f| f(cx)).collect();
+    async move {
+        for t in tasks {
+            t.await;
+        }
+    }
 }
 
 /// The AppKit `NSView*` (or platform equivalent) behind a GPUI window.
@@ -162,9 +274,28 @@ pub fn release_hotkey(id: u32, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn restore_only_when_clipboard_unchanged() {
-        assert!(super::should_restore(41, 41));
-        assert!(!super::should_restore(41, 42));
+        assert!(should_restore(41, 41));
+        assert!(!should_restore(41, 42));
+    }
+
+    #[test]
+    fn paste_only_into_frontmost_target_with_our_clipboard() {
+        assert_eq!(check_paste(7, Some(7), 41, 41), Ok(()));
+        assert_eq!(
+            check_paste(7, Some(8), 41, 41),
+            Err(PasteError::TargetNotFrontmost)
+        );
+        assert_eq!(
+            check_paste(7, None, 41, 41),
+            Err(PasteError::TargetNotFrontmost)
+        );
+        assert_eq!(
+            check_paste(7, Some(7), 41, 42),
+            Err(PasteError::ClipboardChanged)
+        );
     }
 }

@@ -324,8 +324,8 @@ pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
                 list_row(&t, false)
                     .child(muted(
                         &t,
-                        "History is RAM-only until the Keychain can be read (unlock it or \
-                         allow access when asked).",
+                        "History is RAM-only until its storage can be read (unlock the \
+                         Keychain or allow access when asked).",
                     ))
                     .child(
                         button(&t, "clip-retry-keychain", "Retry", ButtonKind::Secondary)

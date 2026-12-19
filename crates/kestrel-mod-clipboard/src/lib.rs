@@ -1,10 +1,11 @@
 //! Clipboard history (Flycut replacement, ADR-0018, ADR-0024).
 //!
 //! - **Watcher:** one adaptive GPUI timer reads only the pasteboard change count
-//!   (250 ms while the popover or quick paste is open or right after a copy, 500 ms
-//!   normally, 1.5 s after a minute without input). It stops while recording is paused
-//!   or the screen is locked and restarts on resume / unlock / wake. Content is read
-//!   only when the count changes, and processed off the main thread.
+//!   (250 ms for 3 s after a copy, 1 s normally, 3 s after a minute without input),
+//!   plus one immediate check when another app becomes frontmost, when the popover or
+//!   quick paste opens, and on unlock (ADR-0057). It stops while recording is paused or
+//!   the screen is locked (lock / unlock notifications, no polling of the session).
+//!   Content is read only when the count changes, and processed off the main thread.
 //! - **History:** `store::History` (ring + pins + byte budget), classified and
 //!   searchable; concealed clips stay in RAM and expire after 60 s.
 //! - **Persistence:** encrypted append-only log + encrypted blobs under the data dir,
@@ -142,18 +143,42 @@ pub enum Storage {
     MemoryOnly(String),
 }
 
+/// Completion of a durable operation: `Err` carries the message to show.
+type Ack = async_channel::Sender<Result<(), String>>;
+
 enum Op {
     Rec(Rec),
     Rewrite(Vec<Arc<Clip>>),
     Blob(String, Vec<u8>),
     DeleteBlobs(Vec<String>),
     Gc(HashSet<String>),
-    Wipe,
+    /// Delete the log, blobs and backups ("Clear All").
+    Wipe(Option<Ack>),
+    /// Record a keep-pinned clear, delete the cleared clips' blobs and the backups.
+    ClearUnpinned(Vec<String>, Option<Ack>),
+    /// Everything queued before this is on disk.
+    Flush(async_channel::Sender<()>),
 }
+
+/// Distinguishes start/stop cycles of the module, so a load from a previous cycle is
+/// ignored.
+static SESSIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 struct ClipState {
     history: History,
     storage: Storage,
+    /// This start of the module (see `SESSIONS`).
+    session: u64,
+    /// Bumped by every clear: background work started before it is discarded.
+    epoch: u64,
+    /// A clear made while no writer exists (loading, no key, unreadable log): applied
+    /// before loaded clips are shown. `Some(true)` = everything, including pins.
+    pending_clear: Option<bool>,
+    /// The log exists but could not be read or decrypted: nothing may be written,
+    /// compacted or cleaned up until it can (or "Clear All" deletes it).
+    log_blocked: bool,
+    /// Screen locked or session switched away: no pasteboard reads.
+    locked: bool,
     /// The key failure may clear up (keychain locked, prompt dismissed): retry offered.
     retryable: bool,
     /// A key + log load is running.
@@ -173,12 +198,13 @@ struct ClipState {
     access: Access,
     /// Transient message for the quick-paste footer / settings ("Pinned slots full").
     notice: Option<SharedString>,
-    /// The popover window the card was last drawn in (hot polling while it is open).
+    /// The popover window the card was last drawn in (an immediate check on open).
     popover: Option<AnyWindowHandle>,
     /// The watcher loop is running (it stops itself while paused or locked).
     watching: bool,
     _watcher: Option<Task<()>>,
     _session: Option<(pb::SessionWatch, Task<()>)>,
+    _writer_errors: Option<Task<()>>,
     /// Re-reads the pasteboard privacy setting whenever permissions are re-checked
     /// (settings window opened or focused), instead of on every settings render.
     _access_refresh: Option<gpui::Subscription>,
@@ -284,6 +310,12 @@ fn start(cx: &mut App) {
     cx.set_global(ClipState {
         history: History::new(s.limits()),
         storage: Storage::Loading,
+        session: SESSIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1,
+        epoch: 0,
+        pending_clear: None,
+        log_blocked: false,
+        // One probe at start; lock / unlock notifications keep it current.
+        locked: pb::screen_locked(),
         retryable: false,
         loading: false,
         key_retries: 0,
@@ -302,20 +334,22 @@ fn start(cx: &mut App) {
         watching: false,
         _watcher: None,
         _session: None,
+        _writer_errors: None,
         _access_refresh: None,
     });
     if state(cx).is_some_and(|s| s.access == Access::AlwaysDeny) {
         log::warn!("clipboard: pasteboard access is denied in Privacy & Security");
     }
-    // Restart the watcher when the screen unlocks or the Mac wakes (it stops while
-    // locked instead of polling).
-    let (tx, rx) = async_channel::unbounded::<()>();
+    // Lock / unlock, wake and app switches (ADR-0057): the watcher stops while locked
+    // instead of polling the session, and checks at once when another app comes forward.
+    let (tx, rx) = async_channel::unbounded::<pb::SessionEvent>();
     let session = pb::SessionWatch::start(tx);
     let resume = cx.spawn(async move |cx| {
-        while rx.recv().await.is_ok() {
-            cx.update(ensure_watcher);
+        while let Ok(event) = rx.recv().await {
+            cx.update(|cx| on_session_event(event, cx));
         }
     });
+    kestrel_module_api::shell::on_quit_flush(ID, flush, cx);
     let access_refresh = kestrel_module_api::permissions::on_permissions_changed(cx, |cx| {
         let before = state(cx).map(|s| s.access);
         refresh_access(cx);
@@ -350,7 +384,14 @@ fn ensure_watcher(cx: &mut App) {
     }
 }
 
-type Loaded = Result<(Arc<Crypto>, persist::Store, Vec<Clip>), KeychainError>;
+/// Why storage could not be opened.
+enum LoadFailure {
+    Key(KeychainError),
+    /// The key is fine but the log can't be read or decrypted: it is left untouched.
+    Log(persist::LoadError),
+}
+
+type Loaded = Result<(Arc<Crypto>, persist::Store, Vec<Clip>), LoadFailure>;
 
 /// Key + log load off the main thread: the Keychain may block on a prompt.
 fn load_storage(cx: &mut App) {
@@ -361,6 +402,7 @@ fn load_storage(cx: &mut App) {
         return;
     }
     st.loading = true;
+    let session = st.session;
     let dir = kestrel_platform::data_dir();
     let load = cx.background_executor().spawn(async move {
         let key = if std::env::var_os("KESTREL_NO_KEYCHAIN").is_some() {
@@ -371,22 +413,25 @@ fn load_storage(cx: &mut App) {
         } else {
             pb::keychain_key(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
         };
-        key.map(|k| {
-            let crypto = Arc::new(Crypto::new(&k));
-            let mut store = persist::Store::new(dir, crypto.clone());
-            let started = Instant::now();
-            let clips = store.load();
-            log::info!(
-                "clipboard: loaded {} clips in {:.1?}",
-                clips.len(),
-                started.elapsed()
-            );
-            (crypto, store, clips)
-        })
+        let key = key.map_err(LoadFailure::Key)?;
+        let crypto = Arc::new(Crypto::new(&key));
+        let mut store = persist::Store::new(dir, crypto.clone());
+        let started = Instant::now();
+        let clips = store.load().map_err(LoadFailure::Log)?;
+        log::info!(
+            "clipboard: loaded {} clips in {:.1?}",
+            clips.len(),
+            started.elapsed()
+        );
+        Ok((crypto, store, clips))
     });
     cx.spawn(async move |cx| {
         let loaded = load.await;
-        cx.update(|cx| finish_loading(loaded, cx));
+        cx.update(|cx| {
+            if state(cx).is_some_and(|s| s.session == session) {
+                finish_loading(loaded, cx);
+            }
+        });
     })
     .detach();
 }
@@ -422,7 +467,11 @@ fn finish_loading(loaded: Loaded, cx: &mut App) {
     };
     st.loading = false;
     match loaded {
-        Ok((crypto, mut store, clips)) => {
+        Ok((crypto, mut store, mut clips)) => {
+            st.log_blocked = false;
+            // A clear made while loading applies to what was on disk before it.
+            let pending = st.pending_clear.take();
+            apply_pending_clear(&mut clips, pending);
             let ram: Vec<Clip> = st.history.iter().map(|c| (**c).clone()).collect();
             // Compact only when it removes something: records the log no longer needs,
             // or clips from RAM that are not on disk yet. Rewriting (and fsyncing) the
@@ -434,32 +483,62 @@ fn finish_loading(loaded: Loaded, cx: &mut App) {
             let pruned = st
                 .history
                 .prune(now(), settings.retention_secs(), CONCEALED_TTL_SECS);
-            let worthwhile =
-                had_ram || !evicted.is_empty() || !pruned.is_empty() || records > on_disk + 32;
+            let worthwhile = pending.is_some()
+                || had_ram
+                || !evicted.is_empty()
+                || !pruned.is_empty()
+                || records > on_disk + 32;
             let (tx, rx) = async_channel::unbounded::<Op>();
+            let (err_tx, err_rx) = async_channel::unbounded::<String>();
             cx.background_executor()
                 .spawn(async move {
                     while let Ok(op) = rx.recv().await {
-                        apply_op(&mut store, op);
+                        apply_op(&mut store, op, &err_tx);
                     }
                 })
                 .detach();
+            let errors = cx.spawn(async move |cx| {
+                while let Ok(err) = err_rx.recv().await {
+                    cx.update(|cx| set_notice(cx, format!("History is not being saved: {err}")));
+                }
+            });
             let st = cx.global_mut::<ClipState>();
             st.crypto = Some(crypto);
             st.writer = Some(tx);
+            st._writer_errors = Some(errors);
             st.storage = Storage::Encrypted;
             st.retryable = false;
+            match pending {
+                Some(true) => send(cx, Op::Wipe(None)),
+                Some(false) => send(cx, Op::ClearUnpinned(Vec::new(), None)),
+                None => {}
+            }
             if worthwhile {
                 compact(cx);
             } else {
-                st.appends = records.saturating_sub(on_disk);
+                cx.global_mut::<ClipState>().appends = records.saturating_sub(on_disk);
                 gc_blobs(cx);
             }
+            // Copies made while loading were left unread (blobs need the key).
+            poll_once(cx);
         }
-        Err(e) => {
+        Err(LoadFailure::Log(e)) => {
+            log::warn!("clipboard: history is RAM-only ({e}); the file is left untouched");
+            st.log_blocked = true;
+            st.retryable = matches!(e, persist::LoadError::Io(_));
+            st.storage = Storage::MemoryOnly(format!(
+                "{e}; it is left untouched. Clear All + Pins deletes it and starts over"
+            ));
+            if st.pending_clear == Some(true) {
+                wipe_without_key(cx);
+            }
+            poll_once(cx);
+        }
+        Err(LoadFailure::Key(e)) => {
             log::warn!("clipboard: history is RAM-only ({e})");
             st.storage = Storage::MemoryOnly(e.message);
             st.retryable = e.retryable;
+            let wipe = st.pending_clear == Some(true);
             if e.retryable && st.key_retries < KEY_RETRY_DELAYS.len() {
                 let delay = KEY_RETRY_DELAYS[st.key_retries];
                 st.key_retries += 1;
@@ -469,9 +548,62 @@ fn finish_loading(loaded: Loaded, cx: &mut App) {
                 })
                 .detach();
             }
+            if wipe {
+                wipe_without_key(cx);
+            }
+            poll_once(cx);
         }
     }
     cx.refresh_windows();
+}
+
+/// Apply a clear made before storage opened to the clips loaded from disk.
+fn apply_pending_clear(clips: &mut Vec<Clip>, pending: Option<bool>) {
+    match pending {
+        Some(true) => clips.clear(),
+        Some(false) => clips.retain(|c| c.pinned),
+        None => {}
+    }
+}
+
+/// "Clear All" without a writer: delete the files directly (no key needed). Storage
+/// counts as busy meanwhile so no load reads the log while it is being deleted; a
+/// blocked log is reloaded (now empty) afterwards.
+fn wipe_without_key(cx: &mut App) {
+    let Some(st) = cx.try_global_mut::<ClipState>() else {
+        return;
+    };
+    st.pending_clear = None;
+    st.loading = true;
+    let session = st.session;
+    let dir = kestrel_platform::data_dir();
+    let wipe = cx
+        .background_executor()
+        .spawn(async move { persist::wipe_files(&dir) });
+    cx.spawn(async move |cx| {
+        let result = wipe.await;
+        cx.update(|cx| {
+            let Some(st) = cx
+                .try_global_mut::<ClipState>()
+                .filter(|s| s.session == session)
+            else {
+                return;
+            };
+            st.loading = false;
+            let reload = st.log_blocked;
+            match result {
+                Ok(()) => {
+                    st.log_blocked = false;
+                    set_notice(cx, "History deleted");
+                    if reload {
+                        load_storage(cx);
+                    }
+                }
+                Err(e) => set_notice(cx, format!("Couldn't delete the history files: {e}")),
+            }
+        });
+    })
+    .detach();
 }
 
 /// Called when the card is drawn: the first draw in a new popover window counts as the
@@ -491,32 +623,72 @@ pub(crate) fn note_popover(window: &Window, cx: &mut App) {
         st.popover_retry_used = true;
     }
     ensure_watcher(cx);
+    poll_once(cx);
     if retry {
         retry_storage(cx);
     }
 }
 
-fn apply_op(store: &mut persist::Store, op: Op) {
+fn apply_op(store: &mut persist::Store, op: Op, errors: &async_channel::Sender<String>) {
+    let ack = |ack: Option<Ack>, result: &std::io::Result<()>| {
+        if let Some(ack) = ack {
+            let _ = ack.try_send(result.as_ref().map(|_| ()).map_err(|e| e.to_string()));
+        }
+    };
     let result = match op {
         Op::Rec(rec) => store.append(&rec),
         Op::Rewrite(clips) => store.rewrite(&clips),
         Op::Blob(name, bytes) => store.write_blob(&name, &bytes),
         Op::DeleteBlobs(names) => {
-            names.iter().for_each(|n| store.delete_blob(n));
-            Ok(())
+            // Try every file; report the first failure.
+            let mut result = Ok(());
+            for n in &names {
+                if let Err(e) = store.delete_blob(n)
+                    && result.is_ok()
+                {
+                    result = Err(e);
+                }
+            }
+            result
         }
         Op::Gc(live) => {
             store.gc_blobs(&live);
             Ok(())
         }
-        Op::Wipe => {
-            store.wipe();
+        Op::Wipe(done) => {
+            let result = store.wipe();
+            ack(done, &result);
+            result
+        }
+        Op::ClearUnpinned(blobs, done) => {
+            let result = store.clear_unpinned(&blobs);
+            ack(done, &result);
+            result
+        }
+        Op::Flush(done) => {
+            let _ = done.try_send(());
             Ok(())
         }
     };
     if let Err(err) = result {
         log::error!("clipboard: writing history: {err}");
+        let _ = errors.try_send(err.to_string());
     }
+}
+
+/// Wait until every queued write is on disk (app quit). Completes at once without a
+/// writer.
+pub fn flush(cx: &mut App) -> Task<()> {
+    let Some(writer) = state(cx).and_then(|s| s.writer.clone()) else {
+        return Task::ready(());
+    };
+    let (tx, rx) = async_channel::bounded(1);
+    if writer.try_send(Op::Flush(tx)).is_err() {
+        return Task::ready(());
+    }
+    cx.background_executor().spawn(async move {
+        let _ = rx.recv().await;
+    })
 }
 
 fn stop(cx: &mut App) {
@@ -570,22 +742,50 @@ fn compact(cx: &mut App) {
 /// Delete blob files no clip in history refers to.
 fn gc_blobs(cx: &mut App) {
     let Some(st) = state(cx) else { return };
+    let Some(crypto) = st.crypto.as_deref() else {
+        return;
+    };
     let blobs: HashSet<String> = st
         .history
         .iter()
-        .flat_map(|c| persist::blob_names(c))
+        .flat_map(|c| persist::blob_names(c, crypto))
         .collect();
     send(cx, Op::Gc(blobs));
+}
+
+/// Blob files of `gone` that no clip still in history shares (identical content copied
+/// twice and classified differently is two clips with one blob).
+fn orphaned_blobs(gone: &[Arc<Clip>], cx: &App) -> Vec<String> {
+    let Some(st) = state(cx) else {
+        return Vec::new();
+    };
+    let Some(crypto) = st.crypto.as_deref() else {
+        return Vec::new();
+    };
+    unshared_blobs(gone, st.history.iter().map(|c| &**c), crypto)
+}
+
+fn unshared_blobs<'a>(
+    gone: &[Arc<Clip>],
+    live: impl Iterator<Item = &'a Clip>,
+    crypto: &Crypto,
+) -> Vec<String> {
+    let live: HashSet<String> = live.flat_map(|c| persist::blob_names(c, crypto)).collect();
+    let mut names: Vec<String> = gone
+        .iter()
+        .flat_map(|c| persist::blob_names(c, crypto))
+        .filter(|n| !live.contains(n))
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
 }
 
 fn drop_clips(evicted: Vec<Arc<Clip>>, cx: &mut App) {
     if evicted.is_empty() {
         return;
     }
-    let names: Vec<String> = evicted
-        .iter()
-        .flat_map(|c| persist::blob_names(c))
-        .collect();
+    let names = orphaned_blobs(&evicted, cx);
     for c in &evicted {
         record(cx, Rec::Del { id: c.id });
     }
@@ -621,12 +821,18 @@ fn apply_settings(before: &ClipboardSettings, after: &ClipboardSettings, cx: &mu
 
 // ------------------------------------------------------------------ watcher
 
+/// Poll intervals (ADR-0057): right after a copy, while the user is active, and after a
+/// minute without input. App switches, popover / quick-paste opening and unlock trigger
+/// an immediate check, so the active interval can stay relaxed.
+const POLL_AFTER_COPY: Duration = Duration::from_millis(250);
+const POLL_ACTIVE: Duration = Duration::from_millis(1000);
+const POLL_IDLE: Duration = Duration::from_millis(3000);
+
 /// One watcher step; `None` stops the loop (paused or locked; see `ensure_watcher`).
 fn tick(cx: &mut App) -> Option<Duration> {
-    let hot_window = quick::is_visible(cx)
-        || state(cx)
-            .and_then(|s| s.popover)
-            .is_some_and(|p| cx.windows().contains(&p));
+    let popover_open = state(cx)
+        .and_then(|s| s.popover)
+        .is_some_and(|p| cx.windows().contains(&p));
     let st = cx.try_global_mut::<ClipState>()?;
     // Expiry: concealed clips need second precision, retention only minutes.
     if st.last_prune.elapsed().as_secs() >= 60 || st.history.iter().any(|c| c.concealed) {
@@ -642,48 +848,78 @@ fn tick(cx: &mut App) -> Option<Duration> {
         }
     }
     let st = cx.global_mut::<ClipState>();
-    if !hot_window {
+    if !popover_open {
+        // The next draw of the card counts as the popover opening again.
         st.popover = None;
     }
     // Concealed clips must still expire on time while the loop would otherwise stop.
     let concealed = st.history.iter().any(|c| c.concealed);
-    let stop = |st: &mut ClipState| {
+    if st.paused || st.locked {
         if concealed {
-            Some(Duration::from_secs(5))
-        } else {
-            st.watching = false;
-            None
+            return Some(Duration::from_secs(5));
         }
-    };
-    if st.paused {
-        return stop(st);
+        st.watching = false;
+        return None;
     }
     if st.access == Access::AlwaysDeny {
         // No notification exists for this privacy setting.
         st.access = pb::access();
         return Some(Duration::from_secs(5));
     }
+    poll_once(cx);
+    let st = cx.global_mut::<ClipState>();
+    Some(if st.last_copy.is_some_and(|t| t.elapsed().as_secs() < 3) {
+        POLL_AFTER_COPY
+    } else if pb::input_idle_seconds() > 60.0 {
+        POLL_IDLE
+    } else {
+        POLL_ACTIVE
+    })
+}
+
+/// Read the change count once and record a new copy. Does nothing while paused, locked
+/// or loading (the count is left unconsumed, so the copy is picked up afterwards).
+pub(crate) fn poll_once(cx: &mut App) {
+    let Some(st) = cx.try_global_mut::<ClipState>() else {
+        return;
+    };
+    if st.locked {
+        // Only reached from events (the timer stops while locked): re-probe once in
+        // case an unlock notification was missed.
+        st.locked = pb::screen_locked();
+    }
+    if st.paused || st.locked || st.loading || st.storage == Storage::Loading {
+        return;
+    }
     let count = pb::change_count();
     if count != st.last_change {
         st.last_change = count;
-        if st.storage != Storage::Loading {
-            st.last_copy = Some(Instant::now());
-            on_change(cx);
+        st.last_copy = Some(Instant::now());
+        on_change(cx);
+    }
+}
+
+fn on_session_event(event: pb::SessionEvent, cx: &mut App) {
+    match event {
+        pb::SessionEvent::Locked => {
+            // Catch a copy made just before locking, then read nothing until unlock.
+            poll_once(cx);
+            if let Some(st) = cx.try_global_mut::<ClipState>() {
+                st.locked = true;
+            }
+        }
+        pb::SessionEvent::Unlocked => {
+            if let Some(st) = cx.try_global_mut::<ClipState>() {
+                st.locked = false;
+            }
+            poll_once(cx);
+            ensure_watcher(cx);
+        }
+        pb::SessionEvent::Woke | pb::SessionEvent::AppActivated => {
+            poll_once(cx);
+            ensure_watcher(cx);
         }
     }
-    let st = cx.global_mut::<ClipState>();
-    let hot = hot_window || st.last_copy.is_some_and(|t| t.elapsed().as_secs() < 3);
-    Some(if hot {
-        Duration::from_millis(250)
-    } else if pb::input_idle_seconds() > 60.0 {
-        if pb::screen_locked() {
-            // Resumed by the unlock / wake observers.
-            return stop(st);
-        }
-        Duration::from_millis(1500)
-    } else {
-        Duration::from_millis(500)
-    })
 }
 
 /// Which app the copy came from: the declared source, else the frontmost app (or the
@@ -718,6 +954,7 @@ fn on_change(cx: &mut App) {
         return;
     }
     let crypto = state(cx).and_then(|s| s.crypto.clone());
+    let epoch = state(cx).map_or(0, |s| s.epoch);
     let concealed = snap.concealed;
     let mut new = NewClip {
         app_id,
@@ -737,7 +974,7 @@ fn on_change(cx: &mut App) {
         new.hash = store::hash_bytes(&[b"files", text.as_bytes()]);
         new.byte_len = text.len() as u64;
         new.text = text;
-        insert(new, Vec::new(), cx);
+        insert(new, Vec::new(), epoch, cx);
     } else if snap.text.is_some() || snap.rtf.is_some() || snap.html.is_some() {
         // Convert / classify / hash / prepare blobs off the main thread.
         let input = TextInput {
@@ -746,52 +983,36 @@ fn on_change(cx: &mut App) {
             html: snap.html,
             app_id: new.app_id.clone(),
             strip_tracking: settings.strip_tracking,
-            persist: crypto.is_some() && !concealed,
+            crypto: crypto.filter(|_| !concealed),
         };
+        let image = snap.image;
         let task = cx
             .background_executor()
             .spawn(async move { prepare_text(input) });
         cx.spawn(async move |cx| {
-            if let Some(p) = task.await {
-                cx.update(|cx| {
+            let prepared = task.await;
+            cx.update(|cx| match prepared {
+                Some(p) => {
                     new.kind = Some(p.kind);
                     new.hash = p.hash;
                     new.byte_len = p.byte_len;
                     new.rich = p.rich;
                     new.truncated = p.truncated;
                     new.text = p.text;
-                    insert(new, p.blobs, cx);
-                });
-            }
+                    insert(new, p.blobs, epoch, cx);
+                }
+                // No text after conversion (e.g. an <img> fragment beside the PNG, as
+                // browsers' "Copy Image" writes): record the image instead.
+                None => {
+                    if let Some(image) = image {
+                        record_image(new, image, epoch, cx);
+                    }
+                }
+            });
         })
         .detach();
     } else if let Some(image) = snap.image {
-        if crypto.is_none() || concealed {
-            log::info!("clipboard: image not recorded (needs encrypted storage)");
-            return;
-        }
-        // Encode/hash off the main thread; insert when done.
-        let task = cx.background_executor().spawn(async move {
-            let png = if image.png {
-                image.bytes
-            } else {
-                pb::to_png(&image.bytes)?
-            };
-            let hash = store::hash_bytes(&[b"png", &png]);
-            Some((png_size(&png), hash, png))
-        });
-        cx.spawn(async move |cx| {
-            if let Some((size, hash, png)) = task.await {
-                cx.update(|cx| {
-                    new.kind = Some(Kind::Image);
-                    new.hash = hash;
-                    new.size = size;
-                    new.byte_len = png.len() as u64;
-                    insert(new, vec![(persist::blob_name(hash, "png"), png)], cx);
-                });
-            }
-        })
-        .detach();
+        record_image(new, image, epoch, cx);
     } else if let Some(len) = snap.text_skipped {
         log::info!("clipboard: {len} bytes of text not recorded (over the size limit)");
         set_notice(
@@ -805,6 +1026,39 @@ fn on_change(cx: &mut App) {
     }
 }
 
+/// Store an image clip: PNG encoding and hashing run off the main thread.
+fn record_image(mut new: NewClip, image: pb::ImageData, epoch: u64, cx: &mut App) {
+    let Some(crypto) = state(cx).and_then(|s| s.crypto.clone()) else {
+        log::info!("clipboard: image not recorded (needs encrypted storage)");
+        return;
+    };
+    if new.concealed {
+        log::info!("clipboard: concealed image not recorded");
+        return;
+    }
+    let task = cx.background_executor().spawn(async move {
+        let png = if image.png {
+            image.bytes
+        } else {
+            pb::to_png(&image.bytes)?
+        };
+        let hash = store::hash_bytes(&[b"png", &png]);
+        Some((png_size(&png), hash, png))
+    });
+    cx.spawn(async move |cx| {
+        if let Some((size, hash, png)) = task.await {
+            cx.update(|cx| {
+                new.kind = Some(Kind::Image);
+                new.hash = hash;
+                new.size = size;
+                new.byte_len = png.len() as u64;
+                insert(new, vec![(crypto.blob_name(hash, "png"), png)], epoch, cx);
+            });
+        }
+    })
+    .detach();
+}
+
 /// Pasteboard text forms, moved to a background task.
 struct TextInput {
     text: Option<String>,
@@ -812,9 +1066,9 @@ struct TextInput {
     html: Option<Vec<u8>>,
     app_id: String,
     strip_tracking: bool,
-    /// Encrypted storage is available and the clip is not concealed: oversized text and
-    /// rich text go to blobs. Otherwise only the inline prefix is kept.
-    persist: bool,
+    /// Set when encrypted storage is available and the clip is not concealed: oversized
+    /// text and rich text go to blobs. Otherwise only the inline prefix is kept.
+    crypto: Option<Arc<Crypto>>,
 }
 
 /// What `prepare_text` produces for `insert`.
@@ -838,7 +1092,7 @@ fn prepare_text(input: TextInput) -> Option<PreparedText> {
         html,
         app_id,
         strip_tracking,
-        persist,
+        crypto,
     } = input;
     let mut text = text
         .or_else(|| {
@@ -862,14 +1116,14 @@ fn prepare_text(input: TextInput) -> Option<PreparedText> {
     let mut rich = None;
     let mut truncated = false;
     let mut blobs = Vec::new();
-    if persist {
+    if let Some(crypto) = crypto {
         let rich_bytes = rtf
             .map(|b| (store::Rich::Rtf, b))
             .or_else(|| html.map(|b| (store::Rich::Html, b)))
             .filter(|(_, b)| b.len() <= MAX_RICH_BYTES);
         if let Some((r, bytes)) = rich_bytes {
             rich = Some(r);
-            blobs.push((persist::blob_name(hash, r.ext()), bytes));
+            blobs.push((crypto.blob_name(hash, r.ext()), bytes));
         }
         if text.len() > INLINE_CAP {
             // The full body moves into the blob; only the prefix is copied.
@@ -879,7 +1133,7 @@ fn prepare_text(input: TextInput) -> Option<PreparedText> {
             }
             let inline = text[..end].to_owned();
             truncated = true;
-            blobs.push((persist::blob_name(hash, "txt"), text.into_bytes()));
+            blobs.push((crypto.blob_name(hash, "txt"), text.into_bytes()));
             text = inline;
         }
     } else {
@@ -906,11 +1160,17 @@ fn png_size(png: &[u8]) -> Option<(u32, u32)> {
     Some((w, h))
 }
 
-fn insert(new: NewClip, blobs: Vec<(String, Vec<u8>)>, cx: &mut App) {
+/// Add a prepared clip. `epoch` is the clear generation when the copy was read: work
+/// that finishes after a clear is discarded instead of bringing cleared data back.
+fn insert(new: NewClip, blobs: Vec<(String, Vec<u8>)>, epoch: u64, cx: &mut App) {
     let settings = clip_settings(cx);
     let Some(st) = cx.try_global_mut::<ClipState>() else {
         return;
     };
+    if st.epoch != epoch {
+        log::debug!("clipboard: dropping a clip read before history was cleared");
+        return;
+    }
     let pushed = st.history.push(new, now());
     let clip = st.history.get(pushed.id).cloned();
     if pushed.bumped {
@@ -950,7 +1210,7 @@ fn content(clip: &Clip, plain: bool, cx: &App) -> Option<Content> {
     let st = state(cx)?;
     let blob = |ext: &str| {
         let crypto = st.crypto.as_ref()?;
-        persist::read_blob(&st.blob_dir, crypto, &persist::blob_name(clip.hash, ext))
+        persist::read_blob(&st.blob_dir, crypto, &crypto.blob_name(clip.hash, ext))
     };
     let mut c = Content {
         text: None,
@@ -989,7 +1249,7 @@ pub(crate) fn image_loader(
     let st = state(cx)?;
     let crypto = st.crypto.clone()?;
     let dir = st.blob_dir.clone();
-    let name = persist::blob_name(clip.hash, "png");
+    let name = crypto.blob_name(clip.hash, "png");
     Some(move || persist::read_blob(&dir, &crypto, &name))
 }
 
@@ -1042,18 +1302,18 @@ pub fn paste(id: ClipId, plain: Option<bool>, cx: &mut App) {
         .restore_after_paste
         .then(|| previous.and_then(|p| content(&p, settings.paste_plain, cx)))
         .flatten();
-    let target = shell::previous_app(cx);
-    if let Some(app) = &target {
-        kestrel_platform::input::activate_app(app.pid);
-    }
+    // Posts ⌘V only if the target is frontmost and the clipboard still holds our write.
+    let pasting = shell::paste_written(written, shell::previous_app(cx), cx);
     cx.spawn(async move |cx| {
-        // Give the target app a moment to become key before the keystroke arrives.
-        cx.background_executor()
-            .timer(Duration::from_millis(90))
-            .await;
-        if let Err(err) = kestrel_platform::input::post_paste() {
-            log::warn!("clipboard: {err}; clip left on the clipboard");
-            cx.update(|cx| set_notice(cx, "Copied · press ⌘V (auto-paste needs Accessibility)"));
+        if let Err(err) = pasting.await {
+            log::warn!("clipboard: not pasted ({err}); clip left on the clipboard");
+            let notice = match err {
+                shell::PasteError::Platform(_) => {
+                    "Copied · press ⌘V (auto-paste needs Accessibility)"
+                }
+                _ => "Copied · press ⌘V to paste",
+            };
+            cx.update(|cx| set_notice(cx, notice));
             return;
         }
         if let Some(prev) = restore {
@@ -1125,24 +1385,42 @@ pub fn delete(id: ClipId, cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Clear history (pinned clips stay unless `include_pinned`).
+/// Clear history (pinned clips stay unless `include_pinned`). The deletion is queued
+/// behind earlier writes, background work from before the clear is discarded, and the
+/// outcome (or the failure) is shown as a notice. Without a writer the clear is applied
+/// when storage opens, or, for "Clear All", by deleting the files directly.
 pub fn clear(include_pinned: bool, cx: &mut App) {
     let Some(st) = cx.try_global_mut::<ClipState>() else {
         return;
     };
+    st.epoch += 1;
     let gone = st.history.clear(!include_pinned);
-    let names: Vec<String> = gone.iter().flat_map(|c| persist::blob_names(c)).collect();
-    if include_pinned {
-        send(cx, Op::Wipe);
-    } else {
-        record(
-            cx,
-            Rec::Clear {
-                keep_pinned: !include_pinned,
-            },
-        );
-        send(cx, Op::DeleteBlobs(names));
+    let has_writer = st.writer.is_some();
+    let loading = st.loading;
+    if !has_writer {
+        st.pending_clear = Some(include_pinned || st.pending_clear == Some(true));
+        if include_pinned && !loading {
+            wipe_without_key(cx);
+        }
+        cx.refresh_windows();
+        return;
     }
+    let (ack, done) = async_channel::bounded(1);
+    if include_pinned {
+        send(cx, Op::Wipe(Some(ack)));
+    } else {
+        let names = orphaned_blobs(&gone, cx);
+        send(cx, Op::ClearUnpinned(names, Some(ack)));
+    }
+    cx.spawn(async move |cx| {
+        let notice = match done.recv().await {
+            Ok(Ok(())) => "History cleared".to_owned(),
+            Ok(Err(e)) => format!("Couldn't delete the history files: {e}"),
+            Err(_) => "History cleared in this session only (storage closed)".to_owned(),
+        };
+        cx.update(|cx| set_notice(cx, notice));
+    })
+    .detach();
     cx.refresh_windows();
 }
 
@@ -1419,8 +1697,67 @@ mod tests {
             html: None,
             app_id: String::new(),
             strip_tracking: true,
-            persist,
+            crypto: persist.then(|| Arc::new(Crypto::new(&[1; 32]))),
         }
+    }
+
+    #[test]
+    fn image_only_html_yields_no_text_so_the_image_is_recorded() {
+        // What browsers put beside the PNG on "Copy Image": `on_change` falls through to
+        // the image when this returns None.
+        let mut i = input(None, true);
+        i.html = Some(br#"<meta charset='utf-8'><img src="https://x.y/a.png">"#.to_vec());
+        assert!(prepare_text(i).is_none());
+    }
+
+    fn text_clip(id: ClipId, text: &str, kind: Kind) -> Clip {
+        Clip {
+            id,
+            hash: store::hash_bytes(&[text.as_bytes()]),
+            created: 0,
+            last_used: 0,
+            kind,
+            pinned: false,
+            concealed: false,
+            truncated: true,
+            rich: Some(store::Rich::Html),
+            size: None,
+            byte_len: 0,
+            app_id: "".into(),
+            app_name: "".into(),
+            text: text.into(),
+            chars: 0,
+        }
+    }
+
+    #[test]
+    fn blobs_shared_with_live_clips_are_kept() {
+        let crypto = Crypto::new(&[2; 32]);
+        // Same content, classified differently: two clips, one set of blob files.
+        let survivor = text_clip(1, "same", Kind::Text);
+        let gone = vec![
+            Arc::new(text_clip(2, "same", Kind::Code)),
+            Arc::new(text_clip(3, "other", Kind::Text)),
+        ];
+        let names = unshared_blobs(&gone, [&survivor].into_iter(), &crypto);
+        assert_eq!(names.len(), 2, "only the other clip's txt + html");
+        let survivor_names = persist::blob_names(&survivor, &crypto);
+        assert!(names.iter().all(|n| !survivor_names.contains(n)));
+        assert_eq!(unshared_blobs(&gone, std::iter::empty(), &crypto).len(), 4);
+    }
+
+    #[test]
+    fn pending_clear_applies_to_loaded_clips() {
+        let mut pinned = text_clip(1, "p", Kind::Text);
+        pinned.pinned = true;
+        let loaded = vec![pinned, text_clip(2, "u", Kind::Text)];
+        let mut c = loaded.clone();
+        apply_pending_clear(&mut c, None);
+        assert_eq!(c.len(), 2);
+        apply_pending_clear(&mut c, Some(false));
+        assert_eq!(c.iter().map(|c| c.id).collect::<Vec<_>>(), [1]);
+        apply_pending_clear(&mut c, Some(true));
+        assert!(c.is_empty());
     }
 
     #[test]

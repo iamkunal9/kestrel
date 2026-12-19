@@ -289,7 +289,8 @@ pub mod input {
     pub fn write_text(text: &str, transient: bool) -> isize {
         imp::input::write_text(text, transient)
     }
-    /// Synthesize ⌘V into the frontmost app (needs Accessibility).
+    /// Synthesize ⌘V into the frontmost app (needs Accessibility). The V key code follows
+    /// the current keyboard layout. Main thread only.
     pub fn post_paste() -> Result<(), PlatformError> {
         imp::input::post_paste()
     }
@@ -750,12 +751,17 @@ pub mod clipboard {
     pub fn input_idle_seconds() -> f64 {
         imp::clipboard::input_idle_seconds()
     }
+    /// One-off probe (a WindowServer round trip): use [`SessionWatch`] to follow changes.
     pub fn screen_locked() -> bool {
         imp::clipboard::screen_locked()
     }
     /// Cryptographically secure random bytes.
     pub fn random_bytes(buf: &mut [u8]) {
         imp::clipboard::random_bytes(buf)
+    }
+    /// HMAC-SHA-256 of `data` under `key` (OS crypto library; ADR-0056).
+    pub fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
+        imp::clipboard::hmac_sha256(key, data)
     }
     /// Why the keychain key is unavailable.
     #[derive(Clone, Debug, PartialEq, Eq)]
@@ -777,12 +783,26 @@ pub mod clipboard {
         imp::clipboard::keychain_key(service, account)
     }
 
-    /// Sends `()` when the screen unlocks or the displays / session wake, so pollers
-    /// stopped while locked can resume. Observers are removed on drop.
+    /// Session changes a pasteboard poller cares about (ADR-0057).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum SessionEvent {
+        /// Screen locked or the session switched away (fast user switching).
+        Locked,
+        /// Screen unlocked or the session became active again.
+        Unlocked,
+        /// The Mac or its displays woke.
+        Woke,
+        /// Another app became frontmost (a copy there is likely complete).
+        AppActivated,
+    }
+
+    /// Sends a [`SessionEvent`] on lock / unlock, session switches, wake and app
+    /// activation, so pollers can stop while locked and check right after an app switch.
+    /// Observers are removed on drop.
     pub struct SessionWatch(#[allow(dead_code)] imp::clipboard::SessionWatch);
 
     impl SessionWatch {
-        pub fn start(events: async_channel::Sender<()>) -> Self {
+        pub fn start(events: async_channel::Sender<SessionEvent>) -> Self {
             Self(imp::clipboard::SessionWatch::start(events))
         }
     }
