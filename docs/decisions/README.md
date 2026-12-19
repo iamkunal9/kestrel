@@ -17,7 +17,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0011](0011-concurrency-gpui-executors.md) | Concurrency: GPUI executors only, Obj-C callbacks bridged through the main run loop | Accepted | 2026-12-19 |
 | [0012](0012-status-item-popover-lifecycle.md) | Hand-rolled NSStatusItem, create/destroy popover, borderless patch for notch HUD | Accepted | 2026-12-19 |
 | [0013](0013-bundled-static-fonts.md) | Bundle four static OFL fonts; Menlo as mono fallback | Accepted | 2026-12-19 |
-| [0014](0014-release-profile-memory-budget-metrics.md) | Release profile, system allocator, phys_footprint budget, proc_pid_rusage metrics, `log` | Accepted (allocator choice amended by 0030, 0045) | 2026-12-19 |
+| [0014](0014-release-profile-memory-budget-metrics.md) | Release profile, system allocator, phys_footprint budget, proc_pid_rusage metrics, `log` | Accepted (allocator amended by 0030, 0045; opt-level by 0052) | 2026-12-19 |
 | [0015](0015-settings-json-serde.md) | Settings stored as versioned `settings.json` via serde/serde_json | Accepted | 2026-12-19 |
 | [0016](0016-hotkeys-event-tap-paste-permissions.md) | Carbon hotkeys, flagsChanged event tap for hold-fn, CGEventPost paste, one permissions module | Accepted | 2026-12-19 |
 | [0017](0017-keep-awake-iokit-power.md) | Keep Awake via IOPMAssertion FFI, IOPS battery events, NSWorkspace app triggers; no closed-lid mode in v1 | Accepted (trigger details refined by 0038) | 2026-12-19 |
@@ -47,6 +47,11 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0045](0045-malloc-space-efficient-single-instance-logs.md) | Runtime hygiene: `MallocSpaceEfficient`, one instance per user, file log + crash record | Accepted | 2026-12-19 |
 | [0046](0046-macos-native-palette-system-accent.md) | macOS-native neutral palette that follows the system accent colour | Accepted (accent made opt-in by 0047) | 2026-12-19 |
 | [0047](0047-graphite-default-accent-opt-in.md) | Neutral graphite by default; system accent colour is opt-in | Accepted | 2026-12-19 |
+| [0048](0048-render-path-memoisation-virtualised-quick-paste.md) | Render paths read caches: virtualised quick paste, shared clips, cached settings, isolated telemetry | Accepted | 2026-12-19 |
+| [0049](0049-no-frame-rate-cap-on-interactive-windows.md) | No 30 fps cap on interactive windows | Accepted | 2026-12-19 |
+| [0050](0050-no-os-or-fs-work-in-render-voice-awake.md) | Voice and Keep Awake: no OS or file-system work in `render`, async fn-tap start, HUD paced by the display link, ephemeral model downloads | Accepted | 2026-12-19 |
+| [0051](0051-frame-rate-caps-for-capture-and-hud-windows.md) | No 30 fps caps on the capture overlay, annotator, pins and voice HUD | Accepted | 2026-12-19 |
+| [0052](0052-hybrid-opt-level.md) | Hybrid optimisation: opt-level 3 for hot crates, "z" for the rest | Accepted | 2026-12-19 |
 
 ## Known decisions without an ADR yet
 - Closed-lid keep-awake (needs a privileged helper: `SMAppService.daemon` or sudoers rule for `pmset -a disablesleep`, plus a crash-safe watchdog) — out of v1 per ADR-0017.
