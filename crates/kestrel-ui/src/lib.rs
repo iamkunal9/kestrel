@@ -38,15 +38,18 @@ icons!(
     "code",
     "coffee",
     "command",
+    "file",
     "gear",
     "image",
     "kestrel",
+    "link",
     "mic",
     "pin",
     "power",
     "search",
     "sliders",
     "text",
+    "trash",
 );
 
 /// Raw SVG bytes of the app logo, used for the menu-bar template image.

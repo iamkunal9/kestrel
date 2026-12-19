@@ -234,6 +234,21 @@ impl Popover {
                     (self.tab + 1) % n
                 };
             }
+            // ⌘1–⌘9 open the feed's rows (the keycaps shown on each row).
+            key if m.platform
+                && !searching
+                && matches!(key, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9") =>
+            {
+                let Some(item) = key
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| self.feed(cx).into_iter().nth(n - 1))
+                else {
+                    return;
+                };
+                self.close(window, cx);
+                return open_item(&item, window, cx);
+            }
             "," if m.platform => {
                 self.close(window, cx);
                 return crate::settings_window::open(None, cx);
@@ -536,7 +551,12 @@ impl Popover {
         }))
     }
 
-    fn footer(&self, t: &Theme, searching: bool) -> impl IntoElement + use<> {
+    fn footer(
+        &self,
+        t: &Theme,
+        searching: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let c = t.colors;
         let hint = if searching {
             "↑↓ Select · ↩ Run"
@@ -562,11 +582,26 @@ impl Popover {
                     .text_color(c.on_surface_variant)
                     .child(hint),
             )
-            // Becomes live with the clipboard engine (Phase 2).
+            // The first enabled module offering a primary action (clipboard: Paste Latest).
             .child(
-                button(t, "paste-latest", "Paste Latest", ButtonKind::Primary)
-                    .opacity(0.4)
-                    .cursor_default(),
+                match ModuleRegistry::enabled(cx)
+                    .iter()
+                    .find_map(|m| m.primary_action(cx))
+                {
+                    Some(action) => button(
+                        t,
+                        "primary-action",
+                        action.title.clone(),
+                        ButtonKind::Primary,
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.close(window, cx);
+                        (action.run)(window, cx);
+                    })),
+                    None => button(t, "primary-action", "Paste Latest", ButtonKind::Primary)
+                        .opacity(0.4)
+                        .cursor_default(),
+                },
             )
     }
 }
@@ -675,6 +710,6 @@ impl Render for Popover {
                     .child(search)
                     .child(body),
             )
-            .child(self.footer(&t, searching))
+            .child(self.footer(&t, searching, cx))
     }
 }

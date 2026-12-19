@@ -28,6 +28,9 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] } # ADR-0037
 objc2-app-kit    = { version = "0.3.2", default-features = false, features = ["std", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSResponder", "NSWindow", "NSScreen", "NSImage", "NSCell", "NSGraphics", "NSApplication", "NSRunningApplication", "NSWorkspace", "NSPasteboard", "NSPasteboardItem", "block2", "libc", "objc2-core-foundation"] }
 
+# ADR-0018 / ADR-0024: clipboard history encryption (RustCrypto, pure Rust).
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
+
 kestrel-core       = { path = "crates/kestrel-core" }
 kestrel-ui         = { path = "crates/kestrel-ui" }
 kestrel-platform   = { path = "crates/kestrel-platform" }

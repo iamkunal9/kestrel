@@ -562,6 +562,8 @@ impl Render for SettingsWindow {
                 div()
                     .id("pane")
                     .flex_1()
+                    // Let long text wrap instead of widening the pane past the window.
+                    .min_w_0()
                     .h_full()
                     .overflow_y_scroll()
                     .px(space::XL)

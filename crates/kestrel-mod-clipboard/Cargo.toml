@@ -1,5 +1,6 @@
 [package]
 name = "kestrel-mod-clipboard"
+description = "Clipboard history (Flycut replacement): watcher, encrypted history, quick paste (ADR-0018)."
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -7,8 +8,15 @@ publish.workspace = true
 
 [dependencies]
 gpui.workspace = true
+kestrel-core.workspace = true
 kestrel-ui.workspace = true
+kestrel-platform.workspace = true
 kestrel-module-api.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+async-channel.workspace = true
+chacha20poly1305.workspace = true
 
 [lints]
 workspace = true
