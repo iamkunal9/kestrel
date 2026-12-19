@@ -8,7 +8,7 @@
 mod settings;
 pub mod shell;
 
-pub use settings::{AppSettings, settings, update_settings};
+pub use settings::{AppSettings, flush_settings, settings, settings_ref, update_settings};
 
 use gpui::{AnyElement, App, Global, SharedString, Window};
 use kestrel_core::FeedItem;

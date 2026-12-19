@@ -159,6 +159,31 @@ pub fn local_hour_minute(at: SystemTime) -> (u32, u32) {
     }
 }
 
+// ---------------------------------------------------------------- single instance (review H4)
+
+pub mod instance {
+    use super::*;
+    /// Holds the process-wide lock; drop releases it.
+    pub struct Lock(#[allow(dead_code)] imp::instance::InstanceLock);
+    /// Keeps the "show yourself" observer alive.
+    pub struct Observer(#[allow(dead_code)] imp::instance::ActivationObserver);
+
+    /// `Err` means another Kestrel already runs for this user.
+    pub fn acquire() -> Result<Lock, PlatformError> {
+        imp::instance::acquire(&data_dir().join("kestrel.lock"))
+            .map(Lock)
+            .map_err(|e| PlatformError(format!("another instance holds the lock: {e}")))
+    }
+    /// Ask the running instance to show its popover.
+    pub fn notify_running() {
+        imp::instance::notify_running()
+    }
+    /// `()` arrives whenever a second launch asks this instance to show itself.
+    pub fn observe(events: async_channel::Sender<()>) -> Observer {
+        Observer(imp::instance::observe(events))
+    }
+}
+
 // ---------------------------------------------------------------- global hotkeys
 
 /// A registered global shortcut fired (`pressed`) or was released.
@@ -520,6 +545,15 @@ pub struct AppWatch(#[allow(dead_code)] imp::watch::AppWatch);
 impl AppWatch {
     pub fn start(events: async_channel::Sender<AppEvent>) -> Self {
         Self(imp::watch::AppWatch::start(events))
+    }
+}
+
+/// Sends `()` each time the Mac wakes from sleep, while alive (no polling).
+pub struct WakeWatch(#[allow(dead_code)] imp::watch::WakeWatch);
+
+impl WakeWatch {
+    pub fn start(events: async_channel::Sender<()>) -> Self {
+        Self(imp::watch::WakeWatch::start(events))
     }
 }
 

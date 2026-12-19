@@ -41,8 +41,18 @@ fn main() {
     if let Some(code) = kestrel_mod_capture::worker_main_if_requested() {
         std::process::exit(code)
     }
+    reexec_with_space_efficient_malloc();
     logger::init();
     let started = Instant::now();
+    // One Kestrel per user: a second launch asks the first to show itself (review H4).
+    let _instance = match kestrel_platform::instance::acquire() {
+        Ok(lock) => lock,
+        Err(err) => {
+            log::warn!("{err}; asking it to open its popover");
+            kestrel_platform::instance::notify_running();
+            return;
+        }
+    };
     gpui_platform::application()
         .with_assets(kestrel_ui::Assets)
         // A menu-bar app has no windows most of the time; never quit on last-window-close.
@@ -82,7 +92,22 @@ fn main() {
             kestrel_platform::hotkeys::init(hk_tx);
             hotkeys::sync(cx);
             // Settings changes (module toggles, shortcut edits) re-register shortcuts.
-            cx.observe_global::<AppSettings>(hotkeys::sync).detach();
+            // Re-register only when shortcuts or the enabled-module set change, not on
+            // every settings write (review M8).
+            let mut last = hotkeys::fingerprint(cx);
+            cx.observe_global::<AppSettings>(move |cx| {
+                let now = hotkeys::fingerprint(cx);
+                if now != last {
+                    last = now;
+                    hotkeys::sync(cx);
+                }
+            })
+            .detach();
+            cx.on_app_quit(|cx| {
+                kestrel_module_api::flush_settings(cx);
+                async {}
+            })
+            .detach();
             cx.spawn(async move |cx| {
                 while let Ok(event) = hk_rx.recv().await {
                     cx.update(|cx| hotkeys::dispatch(event, cx));
@@ -106,6 +131,16 @@ fn main() {
             }
             dev_open_on_launch(cx);
 
+            let (show_tx, show_rx) = async_channel::unbounded();
+            let observer = kestrel_platform::instance::observe(show_tx);
+            cx.spawn(async move |cx| {
+                let _observer = observer;
+                while show_rx.recv().await.is_ok() {
+                    cx.update(toggle_popover_from_hotkey);
+                }
+            })
+            .detach();
+
             cx.spawn(async move |cx| {
                 while let Ok(click) = clicks_rx.recv().await {
                     cx.update(|cx| popover::toggle(click, cx));
@@ -113,6 +148,27 @@ fn main() {
             })
             .detach();
         });
+}
+
+/// macOS malloc reads `MallocSpaceEfficient` only at process start. Release builds of the
+/// bundle set it through `LSEnvironment`; bare-binary launches re-exec once to get it.
+/// Measured: idle 10.7 → 8.4 MB, after closing a full-screen annotator 25 → 16 MB (ADR-0045).
+fn reexec_with_space_efficient_malloc() {
+    use std::os::unix::process::CommandExt;
+    if std::env::var_os("MallocSpaceEfficient").is_some()
+        || std::env::var_os("KESTREL_NO_REEXEC").is_some()
+    {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let err = std::process::Command::new(exe)
+        .args(std::env::args_os().skip(1))
+        .env("MallocSpaceEfficient", "1")
+        .exec();
+    // Only reached if exec failed; carry on with the default allocator settings.
+    eprintln!("kestrel: re-exec for MallocSpaceEfficient failed: {err}");
 }
 
 /// ⌥Space: open under the menu-bar icon, or centred on the main display if the icon is

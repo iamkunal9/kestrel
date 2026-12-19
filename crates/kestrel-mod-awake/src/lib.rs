@@ -252,6 +252,7 @@ struct Session {
     _assertion: AwakeAssertion,
     _tasks: Vec<Task<()>>,
     _battery: Option<PowerSourceWatch>,
+    _wake: Option<kestrel_platform::WakeWatch>,
 }
 
 struct AppTrigger {
@@ -321,10 +322,31 @@ fn begin(reason: Reason, duration: Option<Duration>, cx: &mut App) {
         }
     };
     let mut tasks = Vec::new();
+    // GPUI timers run on the uptime clock, which stops while the Mac sleeps. Track the
+    // wall-clock end instead: re-arm on every wake, ending at once if it already passed
+    // (review H5).
+    let mut wake = None;
     if let Some(d) = duration {
+        let ends_at = SystemTime::now() + d;
+        let (wake_tx, wake_rx) = async_channel::unbounded();
+        wake = Some(kestrel_platform::WakeWatch::start(wake_tx));
         tasks.push(cx.spawn(async move |cx| {
-            cx.background_executor().timer(d).await;
-            cx.update(|cx| end(None, cx));
+            let arm = |rem: Duration, cx: &mut gpui::AsyncApp| {
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(rem).await;
+                    cx.update(|cx| end(None, cx));
+                })
+            };
+            let mut _timer = arm(d, cx);
+            while wake_rx.recv().await.is_ok() {
+                match ends_at.duration_since(SystemTime::now()) {
+                    Ok(rem) => _timer = arm(rem, cx),
+                    Err(_) => {
+                        cx.update(|cx| end(None, cx));
+                        break;
+                    }
+                }
+            }
         }));
     }
     if let Reason::Download(path) = &reason {
@@ -342,6 +364,7 @@ fn begin(reason: Reason, duration: Option<Duration>, cx: &mut App) {
         _assertion: assertion,
         _tasks: tasks,
         _battery: battery,
+        _wake: wake,
     });
     kestrel_platform::set_status_item_active(true);
     cx.refresh_windows();

@@ -103,3 +103,17 @@ pub fn dispatch(event: HotkeyEvent, cx: &mut App) {
         run(cx);
     }
 }
+
+/// What hotkey registration depends on: overrides and disabled modules.
+pub fn fingerprint(cx: &App) -> (Vec<(String, String)>, Vec<String>) {
+    match kestrel_module_api::settings_ref(cx) {
+        Some(s) => (
+            s.hotkeys
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            s.disabled_modules.clone(),
+        ),
+        None => Default::default(),
+    }
+}

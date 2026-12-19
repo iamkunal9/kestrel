@@ -29,7 +29,6 @@ pub fn open_if_first_run(cx: &mut App) {
 
 /// Open (or focus) the welcome window and remember that it was shown.
 pub fn open(cx: &mut App) {
-    update_settings(cx, |s| s.onboarded = true);
     if let Some(handle) = cx.default_global::<OnboardingState>().0
         && handle
             .update(cx, |_, window, _| window.activate_window())
@@ -59,6 +58,8 @@ pub fn open(cx: &mut App) {
         Ok(handle) => cx.update(|cx| {
             cx.default_global::<OnboardingState>().0 = Some(handle);
             cx.activate(true);
+            // Only once the window really exists (review M8).
+            update_settings(cx, |s| s.onboarded = true);
         }),
         Err(err) => log::error!("opening onboarding: {err:#}"),
     })

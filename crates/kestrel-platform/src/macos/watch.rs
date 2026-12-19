@@ -80,6 +80,34 @@ impl Drop for AppWatch {
     }
 }
 
+/// NSWorkspaceDidWakeNotification observer (system woke from sleep); removed on drop.
+pub struct WakeWatch {
+    observer: Retained<AnyObject>,
+}
+
+impl WakeWatch {
+    pub fn start(events: async_channel::Sender<()>) -> Self {
+        let center = NSWorkspace::sharedWorkspace().notificationCenter();
+        let block = RcBlock::new(move |_note: NonNull<NSNotification>| {
+            let _ = events.try_send(());
+        });
+        // SAFETY: framework constant; nil queue → main thread; the centre copies the block.
+        let observer = unsafe {
+            msg_send![&center, addObserverForName: objc2_app_kit::NSWorkspaceDidWakeNotification,
+                object: None::<&AnyObject>, queue: None::<&AnyObject>, usingBlock: &*block]
+        };
+        Self { observer }
+    }
+}
+
+impl Drop for WakeWatch {
+    fn drop(&mut self) {
+        let center = NSWorkspace::sharedWorkspace().notificationCenter();
+        // SAFETY: token returned by addObserverForName:….
+        let _: () = unsafe { msg_send![&center, removeObserver: &*self.observer] };
+    }
+}
+
 /// Short names (`proc_name`, max 32 bytes) of every process we can see.
 pub fn process_names() -> Vec<String> {
     // SAFETY: libproc fills caller-provided buffers and returns counts/lengths.

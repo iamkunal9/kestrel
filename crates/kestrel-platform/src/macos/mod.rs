@@ -6,6 +6,7 @@ pub mod fn_tap;
 pub mod hotkeys;
 pub(crate) mod imageio;
 pub mod input;
+pub mod instance;
 pub mod login;
 mod metrics;
 pub mod overlay;

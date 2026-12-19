@@ -61,10 +61,42 @@ impl Settings {
         match serde_json::from_slice::<Self>(&bytes) {
             Ok(s) => s.migrate(),
             Err(_) => {
-                let _ = std::fs::rename(path, path.with_extension("json.bad"));
-                Self::default()
+                // Keep a copy of what we could not read, then salvage field by field so one
+                // hand-edited typo does not reset everything (review M8).
+                let stamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                let _ = std::fs::copy(path, path.with_extension(format!("json.bad-{stamp}")));
+                Self::salvage(&bytes).migrate()
             }
         }
+    }
+
+    /// Best-effort recovery: every field that still parses keeps its value.
+    fn salvage(bytes: &[u8]) -> Self {
+        let mut s = Self::default();
+        let Ok(serde_json::Value::Object(map)) = serde_json::from_slice::<serde_json::Value>(bytes)
+        else {
+            return s;
+        };
+        macro_rules! field {
+            ($name:ident) => {
+                if let Some(v) = map.get(stringify!($name))
+                    && let Ok(parsed) = serde_json::from_value(v.clone())
+                {
+                    s.$name = parsed;
+                }
+            };
+        }
+        field!(appearance);
+        field!(show_metrics);
+        field!(launch_at_login);
+        field!(onboarded);
+        field!(disabled_modules);
+        field!(hotkeys);
+        field!(modules);
+        s
     }
 
     /// Atomic write: temp file + rename, so a crash never leaves half a file.
@@ -129,13 +161,39 @@ mod tests {
     }
 
     #[test]
+    fn one_bad_field_keeps_the_rest() {
+        let dir =
+            std::env::temp_dir().join(format!("kestrel-settings-salvage-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(
+            &path,
+            br#"{"appearance":"dark","show_metrics":"yes please","hotkeys":{"a":"cmd-k"}}"#,
+        )
+        .unwrap();
+        let s = Settings::load(&path);
+        assert_eq!(s.appearance, Appearance::Dark);
+        assert!(s.show_metrics, "bad field falls back to its default");
+        assert_eq!(s.hotkeys.get("a").map(String::as_str), Some("cmd-k"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn corrupt_file_falls_back_to_defaults() {
         let dir = std::env::temp_dir().join(format!("kestrel-settings-bad-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.json");
         std::fs::write(&path, b"{not json").unwrap();
         assert_eq!(Settings::load(&path), Settings::default());
-        assert!(path.with_extension("json.bad").exists());
+        let kept = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("settings.json.bad-")
+            });
+        assert!(kept, "unreadable file is kept aside");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

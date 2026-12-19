@@ -29,6 +29,7 @@ unsafe extern "C" {
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     pub fn CFDataCreateMutable(allocator: *const c_void, capacity: isize) -> *mut c_void;
+    #[allow(dead_code)] // capture-only
     pub fn CFDataCreate(allocator: *const c_void, bytes: *const u8, len: isize) -> *mut c_void;
     pub fn CFDataGetLength(data: *const c_void) -> isize;
     pub fn CFDataGetBytePtr(data: *const c_void) -> *const u8;

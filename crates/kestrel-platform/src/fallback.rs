@@ -83,3 +83,15 @@ pub mod clipboard {
     }
     pub fn keychain_delete(_: &str, _: &str) {}
 }
+
+pub mod instance {
+    pub struct InstanceLock;
+    pub struct ActivationObserver;
+    pub fn acquire(_: &std::path::Path) -> Result<InstanceLock, std::io::Error> {
+        Ok(InstanceLock)
+    }
+    pub fn notify_running() {}
+    pub fn observe(_: async_channel::Sender<()>) -> ActivationObserver {
+        ActivationObserver
+    }
+}

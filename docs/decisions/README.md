@@ -17,7 +17,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0011](0011-concurrency-gpui-executors.md) | Concurrency: GPUI executors only, Obj-C callbacks bridged through the main run loop | Accepted | 2026-12-19 |
 | [0012](0012-status-item-popover-lifecycle.md) | Hand-rolled NSStatusItem, create/destroy popover, borderless patch for notch HUD | Accepted | 2026-12-19 |
 | [0013](0013-bundled-static-fonts.md) | Bundle four static OFL fonts; Menlo as mono fallback | Accepted | 2026-12-19 |
-| [0014](0014-release-profile-memory-budget-metrics.md) | Release profile, system allocator, phys_footprint budget, proc_pid_rusage metrics, `log` | Accepted (allocator choice amended by 0030) | 2026-12-19 |
+| [0014](0014-release-profile-memory-budget-metrics.md) | Release profile, system allocator, phys_footprint budget, proc_pid_rusage metrics, `log` | Accepted (allocator choice amended by 0030, 0045) | 2026-12-19 |
 | [0015](0015-settings-json-serde.md) | Settings stored as versioned `settings.json` via serde/serde_json | Accepted | 2026-12-19 |
 | [0016](0016-hotkeys-event-tap-paste-permissions.md) | Carbon hotkeys, flagsChanged event tap for hold-fn, CGEventPost paste, one permissions module | Accepted | 2026-12-19 |
 | [0017](0017-keep-awake-iokit-power.md) | Keep Awake via IOPMAssertion FFI, IOPS battery events, NSWorkspace app triggers; no closed-lid mode in v1 | Accepted (trigger details refined by 0038) | 2026-12-19 |
@@ -40,6 +40,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0038](0038-keep-awake-trigger-sources.md) | Keep Awake triggers: crossing-only battery guard, NSWorkspace + armed-only process scan, stat-poll download watch | Accepted | 2026-12-19 |
 | [0039](0039-first-run-onboarding.md) | First-run welcome window and the `onboarded` settings flag | Accepted | 2026-12-19 |
 | [0040](0040-notch-hud-hardware-silhouette.md) | Notch HUD drawn as the camera housing "growing", no Esc keycap | Accepted | 2026-12-19 |
+| [0045](0045-malloc-space-efficient-single-instance-logs.md) | Runtime hygiene: `MallocSpaceEfficient`, one instance per user, file log + crash record | Accepted | 2026-12-19 |
 
 ## Known decisions without an ADR yet
 - Closed-lid keep-awake (needs a privileged helper: `SMAppService.daemon` or sudoers rule for `pmset -a disablesleep`, plus a crash-safe watchdog) — out of v1 per ADR-0017.

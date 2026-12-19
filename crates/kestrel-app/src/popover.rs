@@ -36,12 +36,18 @@ struct PopoverState {
     /// When the popover last closed itself; a status-item click right after that is the
     /// same click that caused the close and must not reopen it.
     closed_at: Option<Instant>,
+    /// A window is being created (open_window is async); ignore toggles until it exists
+    /// so a double click cannot open two popovers (review M1).
+    opening: bool,
 }
 impl Global for PopoverState {}
 
 /// Status-item click: close if open, otherwise open anchored under the icon.
 pub fn toggle(click: StatusClick, cx: &mut App) {
     let state = cx.default_global::<PopoverState>();
+    if state.opening {
+        return;
+    }
     if state
         .closed_at
         .is_some_and(|t| t.elapsed() < Duration::from_millis(300))
@@ -62,7 +68,7 @@ pub fn toggle(click: StatusClick, cx: &mut App) {
 pub fn close(cx: &mut App) {
     if let Some(handle) = cx.default_global::<PopoverState>().window.take() {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
-        mark_closed(cx);
+        mark_closed(None, cx);
     }
 }
 
@@ -87,20 +93,36 @@ fn open(click: StatusClick, cx: &mut App) {
         is_minimizable: false,
         ..Default::default()
     };
+    cx.default_global::<PopoverState>().opening = true;
     let opening = cx.open_window(options, |window, cx| cx.new(|cx| Popover::new(window, cx)));
-    cx.spawn(async move |cx| match opening.await {
-        Ok(handle) => cx.update(|cx| {
-            cx.default_global::<PopoverState>().window = Some(handle);
-            cx.activate(true);
-        }),
-        Err(err) => log::error!("opening popover: {err:#}"),
+    cx.spawn(async move |cx| {
+        let result = opening.await;
+        cx.update(|cx| {
+            let state = cx.default_global::<PopoverState>();
+            state.opening = false;
+            match result {
+                Ok(handle) => {
+                    state.window = Some(handle);
+                    cx.activate(true);
+                }
+                Err(err) => log::error!("opening popover: {err:#}"),
+            }
+        })
     })
     .detach();
 }
 
-fn mark_closed(cx: &mut App) {
+/// `closing` is the window that closed itself; the stored handle is cleared only if it is
+/// that window, so an old popover closing late never forgets a newer one.
+fn mark_closed(closing: Option<gpui::AnyWindowHandle>, cx: &mut App) {
     let state = cx.default_global::<PopoverState>();
-    state.window = None;
+    let same = match (closing, state.window) {
+        (Some(c), Some(w)) => gpui::AnyWindowHandle::from(w) == c,
+        _ => true,
+    };
+    if same {
+        state.window = None;
+    }
     state.closed_at = Some(Instant::now());
 }
 
@@ -127,7 +149,7 @@ impl Popover {
         // Close when another app or window takes focus (click outside).
         cx.observe_window_activation(window, |_, window, cx| {
             if !window.is_window_active() {
-                mark_closed(cx);
+                mark_closed(Some(window.window_handle()), cx);
                 window.remove_window();
             }
         })
@@ -164,7 +186,7 @@ impl Popover {
     }
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        mark_closed(cx);
+        mark_closed(Some(window.window_handle()), cx);
         window.remove_window();
     }
 
