@@ -206,6 +206,8 @@ pub struct Doc {
     ops: Vec<Op>,
     /// Number of ops in effect (ops after it are redo history).
     cursor: usize,
+    /// Bumped whenever the ops in effect change, so views can cache derived data.
+    generation: u64,
 }
 
 impl Doc {
@@ -214,6 +216,7 @@ impl Doc {
             base: Base::new(base),
             ops: Vec::new(),
             cursor: 0,
+            generation: 0,
         }
     }
 
@@ -221,10 +224,16 @@ impl Doc {
         &self.ops[..self.cursor]
     }
 
+    /// Changes whenever `ops()` changes.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn push(&mut self, op: Op) {
         self.ops.truncate(self.cursor);
         self.ops.push(op);
         self.cursor = self.ops.len();
+        self.generation += 1;
     }
 
     pub fn undo(&mut self) -> Option<&Op> {
@@ -232,6 +241,7 @@ impl Doc {
             return None;
         }
         self.cursor -= 1;
+        self.generation += 1;
         self.ops.get(self.cursor)
     }
 
@@ -240,6 +250,7 @@ impl Doc {
             return None;
         }
         self.cursor += 1;
+        self.generation += 1;
         self.ops.get(self.cursor - 1)
     }
 

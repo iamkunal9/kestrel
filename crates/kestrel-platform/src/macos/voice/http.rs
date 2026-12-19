@@ -106,8 +106,13 @@ enum StreamEvent {
 }
 
 struct StreamIvars {
-    tx: mpsc::Sender<StreamEvent>,
+    /// Bounded: a slow disk blocks the delegate queue (and so the socket) instead of
+    /// buffering a whole model in RAM (ADR-0050).
+    tx: mpsc::SyncSender<StreamEvent>,
 }
+
+/// Pieces in flight between the delegate queue and the reader (~16–64 KB each).
+const STREAM_QUEUE: usize = 16;
 
 fn task_status(task: &AnyObject) -> u16 {
     // SAFETY: `response` is a plain getter on NSURLSessionTask; statusCode only on the
@@ -168,7 +173,7 @@ pub fn stream(
     ) else {
         return Err(fail("NSURLSession unavailable".into()));
     };
-    let (tx, rx) = mpsc::channel::<StreamEvent>();
+    let (tx, rx) = mpsc::sync_channel::<StreamEvent>(STREAM_QUEUE);
     let delegate = StreamDelegate::alloc().set_ivars(StreamIvars { tx });
     // SAFETY: plain NSObject init on a freshly allocated instance.
     let delegate: Retained<StreamDelegate> = unsafe { msg_send![super(delegate), init] };
@@ -186,7 +191,9 @@ pub fn stream(
         if !req.body.is_empty() {
             let _: () = msg_send![&*r, setHTTPBody: &*NSData::with_bytes(&req.body)];
         }
-        let config: Retained<AnyObject> = msg_send![config_cls, defaultSessionConfiguration];
+        // Ephemeral: no NSURLCache, so a multi-hundred-MB model is not copied into the
+        // URL cache next to the file we write (ADR-0050).
+        let config: Retained<AnyObject> = msg_send![config_cls, ephemeralSessionConfiguration];
         let _: () = msg_send![&*config, setTimeoutIntervalForRequest: idle.as_secs_f64()];
         let nil: *const AnyObject = std::ptr::null();
         let session: Retained<AnyObject> = msg_send![session_cls,

@@ -248,6 +248,12 @@ pub struct Voice {
     press: Press,
     epoch: u64,
     monitor: Option<FnKeyMonitor>,
+    /// `FnKeyMonitor::start` is running on a background thread.
+    tap_starting: bool,
+    /// The last start failed with these cached (Input Monitoring, Accessibility) grants:
+    /// no retry until they change or the user toggles a setting.
+    tap_failed: Option<(bool, bool)>,
+    /// Starts the tap, then forwards its events.
     fn_task: Option<Task<()>>,
     hud: Option<AnyWindowHandle>,
     hud_gen: u64,
@@ -262,6 +268,10 @@ pub struct Voice {
     retry: Option<RetryClip>,
     /// Cached OS answers for the settings pane (H6): filled off the main thread.
     speech: Option<SpeechEngine>,
+    /// Model files on disk, by catalogue id; refreshed off the main thread when the pane
+    /// opens and after downloads or deletes, so rendering never stats (ADR-0050).
+    disk: Vec<(&'static str, ModelDisk)>,
+    disk_refresh: Option<Task<()>>,
     has_key: Option<bool>,
     /// Last engine error, shown in the settings pane.
     pub last_error: Option<String>,
@@ -278,10 +288,11 @@ fn voice(cx: &mut App) -> &mut Voice {
 
 pub fn activate(cx: &mut App) {
     voice(cx).active = true;
-    let sub = kestrel_module_api::permissions::on_permissions_changed(cx, ensure_fn_monitor);
+    let sub = kestrel_module_api::permissions::on_permissions_changed(cx, on_permissions);
     voice(cx).perm_watch = Some(sub);
     ensure_fn_monitor(cx);
     refresh_speech(cx);
+    refresh_disk(cx);
 }
 
 pub fn suspend(cx: &mut App) {
@@ -291,6 +302,7 @@ pub fn suspend(cx: &mut App) {
     v.perm_watch = None;
     v.monitor = None;
     v.fn_task = None;
+    v.tap_starting = false;
     v.unload_task = None;
     v.retry = None;
     #[cfg(feature = "whisper")]
@@ -298,49 +310,94 @@ pub fn suspend(cx: &mut App) {
 }
 
 /// Run the fn event tap iff the module is on, "hold fn" is enabled and Input Monitoring
-/// or Accessibility is granted. Cheap; called on activation, settings changes and when
-/// our UI renders (the usual moment after the user granted a permission).
+/// or Accessibility is granted. Called on activation, settings toggles and whenever a
+/// permission refresh lands; never from `render` (perf review 2026-12-19, ADR-0050).
 pub fn ensure_fn_monitor(cx: &mut App) {
     let want = cx.try_global::<Voice>().is_some_and(|v| v.active) && voice_settings(cx).hold_fn;
     let v = voice(cx);
     if !want {
         v.monitor = None;
         v.fn_task = None;
+        v.tap_starting = false;
         return;
     }
-    if v.monitor.is_some() {
+    // A tap that failed stays failed until a permission change or a settings toggle
+    // clears the latch, so a refused tap is not retried in a loop.
+    if v.monitor.is_some() || v.tap_starting || v.tap_failed.is_some() {
         return;
     }
-    // Called from the card's render: use the cached states (a live TCC check costs
-    // ~10 ms per frame; perf 2026-12-19). A permission refresh re-renders, which calls
-    // this again, so the monitor still starts as soon as access is granted.
-    let permitted = kestrel_module_api::permissions::granted(Permission::InputMonitoring, cx)
-        || kestrel_module_api::permissions::granted(Permission::Accessibility, cx);
-    if !permitted {
+    v.tap_starting = true;
+    // Cached states: a live TCC check costs ~10 ms of IPC on the main thread.
+    let grants = tap_grants(cx);
+    if grants == (false, false) {
+        voice(cx).tap_starting = false;
         return;
     }
     let (tx, rx) = async_channel::unbounded();
-    match FnKeyMonitor::start(tx) {
-        Ok(m) => {
-            let task = cx.spawn(async move |cx| {
-                while let Ok(event) = rx.recv().await {
-                    cx.update(|cx| on_fn(event, cx));
-                }
-            });
-            log::info!(
-                "voice: hold-fn monitor running ({})",
-                if m.listen_only() {
-                    "listen-only"
-                } else {
-                    "active fallback"
-                }
-            );
+    // The tap thread's permission checks and handshake block for one or two TCC
+    // round-trips: wait for them off the main thread.
+    let start = cx.background_spawn(async move { FnKeyMonitor::start(tx) });
+    let task = cx.spawn(async move |cx| {
+        let result = start.await;
+        let ok = cx.update(|cx| {
+            voice(cx).tap_starting = false;
+            // Suspended or "hold fn" turned off meanwhile: dropping `result` stops the tap.
+            let hold_fn = voice_settings(cx).hold_fn;
             let v = voice(cx);
-            v.monitor = Some(m);
-            v.fn_task = Some(task);
+            let still_wanted = v.active && v.monitor.is_none() && hold_fn;
+            match result {
+                Ok(m) if still_wanted => {
+                    log::info!(
+                        "voice: hold-fn monitor running ({})",
+                        if m.listen_only() {
+                            "listen-only"
+                        } else {
+                            "active fallback"
+                        }
+                    );
+                    voice(cx).monitor = Some(m);
+                    true
+                }
+                Ok(_) => false,
+                Err(e) => {
+                    log::warn!("voice: {e}");
+                    voice(cx).tap_failed = Some(grants);
+                    false
+                }
+            }
+        });
+        if ok {
+            while let Ok(event) = rx.recv().await {
+                cx.update(|cx| on_fn(event, cx));
+            }
         }
-        Err(e) => log::warn!("voice: {e}"),
+    });
+    voice(cx).fn_task = Some(task);
+}
+
+/// Cached (Input Monitoring, Accessibility) grants: either one lets the tap run.
+fn tap_grants(cx: &App) -> (bool, bool) {
+    use kestrel_module_api::permissions::granted;
+    (
+        granted(Permission::InputMonitoring, cx),
+        granted(Permission::Accessibility, cx),
+    )
+}
+
+/// A permission refresh landed: retry a failed tap only if the grants changed.
+fn on_permissions(cx: &mut App) {
+    let grants = tap_grants(cx);
+    let v = voice(cx);
+    if v.tap_failed.is_some_and(|g| g != grants) {
+        v.tap_failed = None;
     }
+    ensure_fn_monitor(cx);
+}
+
+/// The user toggled a voice setting: forget a failed tap start and try again.
+pub fn retry_fn_monitor(cx: &mut App) {
+    voice(cx).tap_failed = None;
+    ensure_fn_monitor(cx);
 }
 
 fn on_fn(event: FnKeyEvent, cx: &mut App) {
@@ -412,6 +469,59 @@ pub fn refresh_key(cx: &mut App) {
             voice(cx).has_key = Some(has);
             cx.refresh_windows();
         });
+    })
+    .detach();
+}
+
+/// What is on disk for one model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ModelDisk {
+    pub installed: bool,
+    /// Bytes of an interrupted download.
+    pub partial: u64,
+}
+
+/// Cached disk state of model `id` (all-false until the first refresh lands).
+pub fn model_disk(id: &str, cx: &App) -> ModelDisk {
+    cx.try_global::<Voice>()
+        .and_then(|v| v.disk.iter().find(|(i, _)| *i == id).map(|(_, d)| *d))
+        .unwrap_or_default()
+}
+
+/// Re-stat the model files and re-read the Globe key state on a background thread.
+pub fn refresh_disk(cx: &mut App) {
+    let task = cx.spawn(async move |cx| {
+        let disk = cx
+            .background_spawn(async {
+                crate::globe::refresh();
+                models::CATALOG
+                    .iter()
+                    .map(|spec| {
+                        let d = ModelDisk {
+                            installed: models::installed(spec),
+                            partial: models::partial_bytes(spec),
+                        };
+                        (spec.id, d)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await;
+        cx.update(|cx| {
+            let v = voice(cx);
+            v.disk = disk;
+            v.disk_refresh = None;
+            cx.refresh_windows();
+        });
+    });
+    voice(cx).disk_refresh = Some(task);
+}
+
+/// Delete a model (and its `.part`) off the main thread, then refresh the pane.
+pub fn delete_model(spec: &'static ModelSpec, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        cx.background_spawn(async move { models::delete(spec) })
+            .await;
+        cx.update(refresh_disk);
     })
     .detach();
 }
@@ -805,6 +915,7 @@ pub enum HudPhase {
     Transcribing,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HudSnapshot {
     pub phase: HudPhase,
     pub levels: [f32; BARS],
@@ -829,7 +940,8 @@ pub fn hud_snapshot(cx: &App) -> HudSnapshot {
             let elapsed = started.elapsed();
             let (mut levels, mut live) = recorder.levels();
             if v.demo_levels {
-                let t = elapsed.as_secs_f32();
+                // Stepped at the meter's 20 Hz, like real levels.
+                let t = meter_steps(elapsed.as_secs_f32());
                 for (i, l) in levels.iter_mut().enumerate() {
                     *l = 0.5 + 0.45 * (t * 7.0 + i as f32 * 1.3).sin();
                 }
@@ -842,11 +954,15 @@ pub fn hud_snapshot(cx: &App) -> HudSnapshot {
             }
         }
         Phase::Transcribing { .. } => {
-            // A slow travelling wave while waiting for the engine.
-            let t = SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .map(|d| d.as_secs_f32() % 100.0)
-                .unwrap_or_default();
+            // A slow travelling wave while waiting for the engine, stepped at 20 Hz so
+            // the HUD redraws no faster than while listening. Wrap before converting:
+            // epoch seconds as f32 have a 128 s resolution, which froze the wave.
+            let t = meter_steps(
+                SystemTime::now()
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .map(|d| (d.as_millis() % 100_000) as f32 / 1000.0)
+                    .unwrap_or_default(),
+            );
             let mut levels = [0.0; BARS];
             for (i, l) in levels.iter_mut().enumerate() {
                 *l = 0.2 + 0.2 * (t * 5.0 - i as f32 * 0.9).sin();
@@ -858,6 +974,12 @@ pub fn hud_snapshot(cx: &App) -> HudSnapshot {
             }
         }
     }
+}
+
+/// `t` seconds rounded down to the level meter's period (`LevelMeter::WINDOW`).
+fn meter_steps(t: f32) -> f32 {
+    let period = dsp::LevelMeter::WINDOW as f32 / dsp::RATE as f32;
+    (t / period).floor() * period
 }
 
 /// `retry` adds a clickable Retry button to a notice.
@@ -1003,7 +1125,7 @@ pub fn start_download(spec: &'static ModelSpec, cx: &mut App) {
                 e.error = result.err().filter(|_| !cancelled);
             }
             v.downloads.retain(|(_, e)| e.running || e.error.is_some());
-            cx.refresh_windows();
+            refresh_disk(cx);
         });
     })
     .detach();

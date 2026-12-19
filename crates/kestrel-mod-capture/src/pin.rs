@@ -60,6 +60,9 @@ pub fn open(img: CapturedImage, origin: Option<Origin>, cx: &mut App) {
         is_movable: true,
         is_resizable: false,
         is_minimizable: false,
+        // Draws only on input; never throttle a drag to 30 fps (ADR-0051).
+        inactive_frame_interval: None,
+        low_power_frame_interval: None,
         ..Default::default()
     };
     let opening = cx.open_window(options, move |window, cx| {

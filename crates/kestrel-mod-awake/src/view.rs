@@ -131,7 +131,24 @@ fn stepper(
         )
 }
 
-pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
+/// The settings window the pane last rendered in, and when.
+struct PaneSeen(gpui::WindowId, std::time::Instant);
+impl gpui::Global for PaneSeen {}
+
+/// The pane counts as (re)opened in a new window or after not rendering for longer than
+/// the shell's 2 s telemetry tick.
+const PANE_GAP: std::time::Duration = std::time::Duration::from_secs(3);
+
+pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
+    let window_id = window.window_handle().window_id();
+    let now = std::time::Instant::now();
+    if cx
+        .try_global::<PaneSeen>()
+        .is_none_or(|p| p.0 != window_id || now - p.1 > PANE_GAP)
+    {
+        crate::pane_opened(cx);
+    }
+    cx.set_global(PaneSeen(window_id, now));
     let t = Theme::get(cx);
     let c = t.colors;
     let prefs = awake_settings(cx);
@@ -214,15 +231,15 @@ pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
         });
 
     // ---- power rules
-    let battery = kestrel_platform::battery();
     let threshold = prefs.battery_threshold;
-    let battery_note = match battery {
-        Some(b) => format!(
+    let battery_note = match crate::battery_for_ui(cx) {
+        None => "Reading battery…".to_owned(),
+        Some(Some(b)) => format!(
             "Now {}% on {} · watched only during a session, no polling",
             b.percent,
             if b.on_battery { "battery" } else { "AC power" }
         ),
-        None => "No battery on this Mac".to_owned(),
+        Some(None) => "No battery on this Mac".to_owned(),
     };
 
     // ---- smart triggers
