@@ -14,7 +14,7 @@ Design inputs reviewed:
   - Shortcuts: ⇧⌘1 Full, ⇧⌘2 Area, ⇧⌘S Scrolling, ^⌥⌘O "Recognize Text / QR (VisionKit)".
   - After-capture actions: Open Annotator / Pin Floating / Silent Copy.
   - Format: "PNG · 2x Retina". Save folder: `~/Desktop/Captures`.
-- The Shottr menu reference: Capture Screen ⇧⌘1, Capture Area ⇧⌘2, Scrolling Capture, Recognize Text/QR ^⌥⌘O.
+- The Shottr menu (from reference screenshots of Amphetamine, Shottr and Wispr Flow menus, not redistributed): Capture Screen ⇧⌘1, Capture Area ⇧⌘2, Scrolling Capture, Recognize Text/QR ^⌥⌘O.
 
 > Note for design: the settings copy says "VisionKit OCR". The recommended path is the **Vision** framework (`VNRecognizeTextRequest`), not VisionKit. VisionKit's `ImageAnalyzer` is Swift-only (see §4). The label should read "Vision OCR", or just "OCR".
 

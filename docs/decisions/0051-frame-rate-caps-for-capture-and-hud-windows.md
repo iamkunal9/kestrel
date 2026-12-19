@@ -9,7 +9,7 @@ GPUI 0.3.0 `WindowOptions` caps a window's frame rate in three cases (`gpui-0.3.
 - `low_power_frame_interval` 33.3 ms: macOS Low Power Mode is on.
 - `thermal_frame_interval` 16.7 ms: thermal state is serious or critical.
 
-The longest applicable interval wins. Every Kestrel window used the defaults (Reviewer A review S3). As a result:
+The longest applicable interval wins. Every Kestrel window used the defaults (performance review A, S3). As a result:
 - The selection overlays on the displays without focus ran at 30 fps.
 - Annotator and pin drags ran at 30 fps in Low Power Mode.
 - The HUD is never key, so its entry animation always ran at 30 fps.
@@ -38,4 +38,4 @@ The capture overlay, annotator, pinned shot and voice HUD set `inactive_frame_in
 - GPUI changes the semantics of these fields, or a surface gains a continuous animation.
 
 ## Sources
-- perf review A S3; `gpui-0.3.0/src/platform.rs` `WindowOptions`; `gpui-0.3.0/src/window.rs` `minimum_frame_interval`.
+- `docs/reviews/2026-12-19-perf-review-a.md` S3; `gpui-0.3.0/src/platform.rs` `WindowOptions`; `gpui-0.3.0/src/window.rs` `minimum_frame_interval`.

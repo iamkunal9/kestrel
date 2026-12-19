@@ -3,7 +3,7 @@
 **Kestrel** (working name, ADR-0007) is an all-in-one macOS menu-bar utility written in Rust + GPUI with no webview (ADR-0001). It replaces separate keep-awake, screenshot/OCR, hold-to-dictate and clipboard-history apps with one low-resource process (ADR-0002). Targets: idle RSS < 25 MB, ~0% idle CPU, small binary, few dependencies (ADR-0003). macOS first; all OS code sits behind platform traits so Windows/Linux can follow (ADR-0004). Features are modules registered in one place (ADR-0005); the long-term goal is a Raycast-style launcher.
 
 ## Layout
-- `design/stitch/` — source designs from Google Stitch: `DESIGN.md` (tokens), `screens/**.html`, `renders/*.png` (rendered screens), `uploads/` (reference screenshots of the apps being replaced). The UI spec. Do not edit; re-export from Stitch instead.
+- `design/stitch/` — source designs from Google Stitch: `DESIGN.md` (tokens), `screens/**.html`, `renders/*.png` (rendered screens). The UI spec; it was drawn from reference screenshots of Amphetamine, Shottr and Wispr Flow menus (not redistributed). Do not edit; re-export from Stitch instead.
 - `docs/decisions/` — Architecture Decision Records (see below).
 - `docs/research/` — research reports that back the ADRs.
 - `docs/PLAN.md` — phased delivery plan.
@@ -16,9 +16,10 @@
 - Run: `cargo run` (binary `kestrel`; menu-bar icon only, no Dock icon). `KESTREL_LOG=info` for logs; `KESTREL_OPEN=popover`, `KESTREL_OPEN=settings[:awake|general|…]` or `KESTREL_OPEN=onboarding` opens a surface at launch (screenshots, manual QA).
 - Build without some modules: `cargo build -p kestrel-app --no-default-features --features awake,clipboard,dev-shaders`
 - `dev-shaders` (default) compiles Metal shaders at runtime because this machine has only Command Line Tools; release/CI builds with Xcode should drop it (ADR-0009).
-- Bundle: `scripts/bundle.sh [--skip-build] [--zip] [--dmg]` → `dist/Kestrel.app` (honors `CARGO_TARGET_DIR`; drops `dev-shaders` when `xcrun -f metal` exists; ADR-0036). Run it with `open --env KESTREL_OPEN=… dist/Kestrel.app`. App icon: edit `crates/kestrel-app/assets/AppIcon.svg`, then `scripts/make-icon.sh`.
-- Signing: `scripts/dev-cert.sh` once creates the self-signed "Kestrel Dev" identity; bundle.sh uses it automatically. Ad-hoc builds change cdhash each build, so TCC grants silently stop matching.
-- TCC: test permission flows only from the bundle launched with `open` (a terminal launch charges the terminal). Reset with `tccutil reset Accessibility dev.kestrel.Kestrel` (also `ScreenCapture`, `Microphone`). Launch at login (SMAppService) also needs the bundle.
+- Bundle: `scripts/bundle.sh [--skip-build] [--zip] [--dmg]` → `dist/Kestrel.app` (honors `CARGO_TARGET_DIR`; drops `dev-shaders` when `xcrun -f metal` exists; copies `LICENSE`, `THIRD_PARTY_NOTICES` and the font OFL texts to `Contents/Resources/Licenses/`; ADR-0036, ADR-0062). Run it with `open --env KESTREL_OPEN=… dist/Kestrel.app`. App icon: edit `crates/kestrel-app/assets/AppIcon.svg`, then `scripts/make-icon.sh`.
+- Notices: `scripts/notices.sh` regenerates `THIRD_PARTY_NOTICES` from `cargo metadata`; run it after any `Cargo.lock` change (ADR-0062).
+- Signing: `scripts/dev-cert.sh` once creates the self-signed "Kestrel Dev" identity; bundle.sh uses it automatically. It only lets codesign use that key and never changes keychain partition lists; if macOS prompts on first signing, click "Always Allow" (ADR-0063). Ad-hoc builds change cdhash each build, so TCC grants silently stop matching.
+- TCC: test permission flows only from the bundle launched with `open` (a terminal launch charges the terminal). Reset with `tccutil reset Accessibility dev.kestrel.Kestrel` (also `ScreenCapture`, `Microphone`, `ListenEvent`, `SpeechRecognition`). Launch at login (SMAppService) also needs the bundle.
 - Measure: Activity Monitor "Memory" / `top -l 1 -pid <pid> -stats mem` = phys_footprint (the budget metric, ADR-0014).
 
 ## Adding a module

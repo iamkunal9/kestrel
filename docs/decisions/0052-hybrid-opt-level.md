@@ -5,9 +5,9 @@
 - **Amends:** 0014 (release profile)
 
 ## Context
-ADR-0014 built everything at `opt-level = "z"` (smallest). Two independent reviews measured what that costs (perf review A, perf review B, 2026-12-19, M2, macOS 27.0.1):
-- **Reviewer A:** with `gpui`, `taffy`, `gpui_platform_apple`, `gpui_platform_macos` and `kestrel-ui` at 3, GPUI draw+present was 20–25 % lower on Settings › General and Voice and 15–20 % lower on the popover. Stripped binary went from 6,471,056 to 7,622,576 B.
-- **Reviewer C:** at "z", `pixelate` ran 4.25× and the audio `Resampler` 4.17× slower than at 3.
+ADR-0014 built everything at `opt-level = "z"` (smallest). Two independent reviews measured what that costs (`docs/reviews/2026-12-19-perf-review-a.md`, `docs/reviews/2026-12-19-perf-review-b.md`, 2026-12-19, M2, macOS 27.0.1):
+- **Review A:** with `gpui`, `taffy`, `gpui_platform_apple`, `gpui_platform_macos` and `kestrel-ui` at 3, GPUI draw+present was 20–25 % lower on Settings › General and Voice and 15–20 % lower on the popover. Stripped binary went from 6,471,056 to 7,622,576 B.
+- **Review B:** at "z", `pixelate` ran 4.25× and the audio `Resampler` 4.17× slower than at 3.
 The user asked for the app to be "faster and smoother with the least system usage".
 
 ## Decision
@@ -24,7 +24,7 @@ Keep `opt-level = "z"` globally; override to 3 for `gpui`, `taffy`, `gpui_platfo
 ### Option B — `opt-level = 3` everywhere
 - **What:** Optimise all crates for speed.
 - **Pros:** Fastest everything.
-- **Cons:** Not measured (Reviewer A declined: ~1.6 GB of build artefacts with < 4 GB free); expected binary well above 10 MB for code that is not hot.
+- **Cons:** Not measured (review A declined: ~1.6 GB of build artefacts with < 4 GB free); expected binary well above 10 MB for code that is not hot.
 - **Why not:** Most crates are not on a hot path.
 
 ## Consequences
@@ -37,4 +37,4 @@ Keep `opt-level = "z"` globally; override to 3 for `gpui`, `taffy`, `gpui_platfo
 - Profiling shows another crate dominating frame time.
 
 ## Sources
-- perf review A §"Hybrid opt-level", perf review B B1; measurements in this ADR's Decision.
+- `docs/reviews/2026-12-19-perf-review-a.md` §"Hybrid opt-level", `docs/reviews/2026-12-19-perf-review-b.md` B1; measurements in this ADR's Decision.

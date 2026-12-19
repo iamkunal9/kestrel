@@ -6,7 +6,7 @@ default-members = ["crates/kestrel-app"]
 [workspace.package]
 edition = "2024"
 version = "0.1.0"
-license = "UNLICENSED"
+license = "MIT"
 publish = false
 
 # Every crate listed here except the kestrel-* paths is already in GPUI's

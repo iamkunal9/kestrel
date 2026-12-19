@@ -4,7 +4,7 @@
 - **Date:** 2026-12-19
 
 ## Context
-GPUI 0.3.0 `WindowOptions` defaults `inactive_frame_interval` and `low_power_frame_interval` to 33.3 ms (`gpui-0.3.0/src/platform.rs:3034-3035`). `None` disables a limit; the longest applicable interval wins (`window.rs:1666-1678`). So in Low Power Mode, and whenever a window is not key and input arrives slower than about 60 events/s (hover-scrolling settings while another app is frontmost, discrete mouse wheels), Kestrel windows drew at 30 fps. Reviewer A observed one Screenshots-pane run drop to 51 fps with 103 frames at 33.3 ms while draw + present took 0.5 ms. Kestrel windows draw only on demand, so the cap saves nothing while they are idle.
+GPUI 0.3.0 `WindowOptions` defaults `inactive_frame_interval` and `low_power_frame_interval` to 33.3 ms (`gpui-0.3.0/src/platform.rs:3034-3035`). `None` disables a limit; the longest applicable interval wins (`window.rs:1666-1678`). So in Low Power Mode, and whenever a window is not key and input arrives slower than about 60 events/s (hover-scrolling settings while another app is frontmost, discrete mouse wheels), Kestrel windows drew at 30 fps. Review A observed one Screenshots-pane run drop to 51 fps with 103 frames at 33.3 ms while draw + present took 0.5 ms. Kestrel windows draw only on demand, so the cap saves nothing while they are idle.
 
 ## Decision
 The popover, quick paste, settings and onboarding windows set `inactive_frame_interval: None` and `low_power_frame_interval: None`. `thermal_frame_interval` keeps its default (60 fps cap under serious thermal pressure). Windows owned by other modules (capture overlay, annotator, HUD, toast, pinned shots) are outside this change.
@@ -33,5 +33,5 @@ The popover, quick paste, settings and onboarding windows set `inactive_frame_in
 - Energy measurements on battery show these windows as a top consumer.
 
 ## Sources
-- perf review A (S3), 2026-12-19.
+- `docs/reviews/2026-12-19-perf-review-a.md` (S3), 2026-12-19.
 - `gpui-0.3.0/src/platform.rs:2865-2881, 3034-3036`; `gpui-0.3.0/src/window.rs:1666-1717`.

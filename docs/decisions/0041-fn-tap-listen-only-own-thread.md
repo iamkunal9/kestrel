@@ -5,7 +5,7 @@
 - **Amends:** 0016 (the hold-fn tap only; hotkeys, paste and the permissions module are unchanged)
 
 ## Context
-ADR-0016 created the fn tap as an **active** tap (`kCGEventTapOptionDefault`) on the **main** run loop and rejected a listen-only tap (Option C) to avoid a second permission prompt. The systems review (systems review, C2 and H1; code reading, not measured) found:
+ADR-0016 created the fn tap as an **active** tap (`kCGEventTapOptionDefault`) on the **main** run loop and rejected a listen-only tap (Option C) to avoid a second permission prompt. The systems review (`docs/reviews/2026-12-19-systems-review.md`, C2 and H1; code reading, not measured) found:
 - An active tap makes every keystroke in the session wait for Kestrel's callback. The mask includes every `keyDown` (for fn+Esc and fn chords), and the callback ran on the UI thread, which blocks in several places: cpal device open on fn-down (177 ms to first buffer in PLAN, longer for Bluetooth), Keychain and Speech calls in render paths. A busy main thread therefore delays typing system-wide until macOS times the tap out.
 - After a timeout the tap was re-enabled without resyncing, so an fn-up that happened while it was disabled was lost and the mic stayed open with no upper bound. Secure Event Input hides key events from taps in the same way.
 - The callback always returned the event unchanged: it never needs to filter.
@@ -50,6 +50,6 @@ Run the fn tap on a dedicated thread (`kestrel-fn-tap`) with its own `CFRunLoop`
 - We add fn chords that need suppression (would require an active tap again).
 
 ## Sources
-- systems review C2, H1, M12 (systems review, 2026-12-19).
+- `docs/reviews/2026-12-19-systems-review.md` C2, H1, M12 (systems review, 2026-12-19).
 - `docs/research/02-system-integration.md` §2 (tap options and permissions), §7 (permission APIs and deep links).
 - Apple `CGEvent.h`: `kCGEventTapOptionListenOnly`, `CGPreflightListenEventAccess`, `CGEventSourceFlagsState`.

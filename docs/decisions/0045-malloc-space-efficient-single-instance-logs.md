@@ -5,7 +5,7 @@
 - **Amends:** 0014 (memory budget), 0030 (allocator)
 
 ## Context
-The 2026-12-19 systems review (systems review, findings H4, H8, M11) measured on the release build:
+The 2026-12-19 systems review (`docs/reviews/2026-12-19-systems-review.md`, findings H4, H8, M11) measured on the release build:
 - After the first window closes, footprint stays at 18.5 MB (never-opened: 10.7 MB); after a full-screen annotator closes, 24–25 MB. `vmmap` shows the residue is small-zone **fragmentation** (53–60 % of the malloc zone), not leaks; `malloc_zone_pressure_relief` released 0 bytes.
 - Launching with `MallocSpaceEfficient=1` gave: idle 8.4 MB, after the annotator 16 MB, after the popover 16 MB.
 - Two Kestrel instances started side by side without complaint (login item + manual launch), both appending to `clipboard.log` and racing `settings.json`.

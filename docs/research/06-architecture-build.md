@@ -2,7 +2,7 @@
 
 Research date: 2026-12-19. Host: macOS 27.0.1 (26A434), Apple M2 (8 cores, 8 GB RAM), rustc/cargo 1.100.0, Command Line Tools only (no Xcode, so no `metal` compiler).
 
-**Legend.** **[MEASURED]** means I ran it on this machine. Probe sources are in `/tmp/kestrel-probe` and `/tmp/sizetest`; the main probe is reproduced in Appendix A. **[SOURCE]** means I read it in the crate source, on crates.io, on GitHub or in Apple's docs, with the date I saw it. **[ESTIMATE]** means it is my judgement and was not measured.
+**Legend.** **[MEASURED]** means I ran it on this machine. Probe sources were scratch crates outside the repo (not committed); the main probe is reproduced in Appendix A. **[SOURCE]** means I read it in the crate source, on crates.io, on GitHub or in Apple's docs, with the date I saw it. **[ESTIMATE]** means it is my judgement and was not measured.
 
 ## Versions seen (live, 2026-12-19)
 
@@ -843,7 +843,7 @@ Rules:
 
 ## Appendix A — probe used for the measurements
 
-`/tmp/kestrel-probe/Cargo.toml` (abridged):
+Probe `Cargo.toml` (abridged):
 
 ```toml
 [dependencies]
