@@ -18,5 +18,15 @@ block2.workspace = true
 objc2-foundation.workspace = true
 objc2-app-kit.workspace = true
 
+# ---- capture (ADR-0019, ADR-0020, ADR-0028): ScreenCaptureKit + Vision bindings,
+# compiled only when a module enables the `capture` feature.
+objc2-core-foundation    = { version = "0.3.2", optional = true, default-features = false, features = ["std", "CFCGTypes"] }
+objc2-core-graphics      = { version = "0.3.2", optional = true, default-features = false, features = ["std", "CGImage"] }
+objc2-screen-capture-kit = { version = "0.3.2", optional = true, default-features = false, features = ["std", "block2", "libc", "objc2-core-foundation", "objc2-core-graphics", "SCScreenshotManager", "SCShareableContent", "SCStream"] }
+objc2-vision             = { version = "0.3.2", optional = true, default-features = false, features = ["std", "objc2-core-foundation", "VNObservation", "VNRecognizeTextRequest", "VNDetectBarcodesRequest", "VNRequest", "VNRequestHandler", "VNTypes"] }
+
+[features]
+capture = ["dep:objc2-core-foundation", "dep:objc2-core-graphics", "dep:objc2-screen-capture-kit", "dep:objc2-vision"]
+
 [lints]
 workspace = true

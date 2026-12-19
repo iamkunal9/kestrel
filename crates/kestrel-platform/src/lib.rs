@@ -334,3 +334,409 @@ mod tests {
         assert!(b.cpu_percent_since(&a) >= 0.0);
     }
 }
+
+// ---------------------------------------------------------------- capture
+// Screenshots, image encode/decode, pasteboard images and Vision OCR (ADR-0019,
+// ADR-0020, ADR-0028). Compiled only with the `capture` cargo feature.
+
+#[cfg(all(feature = "capture", not(target_os = "macos")))]
+mod fallback_capture;
+
+#[cfg(feature = "capture")]
+pub mod capture {
+    use super::PlatformError;
+    use std::path::Path;
+
+    #[cfg(not(target_os = "macos"))]
+    use crate::fallback_capture as cap;
+    #[cfg(target_os = "macos")]
+    use crate::macos::capture as cap;
+
+    /// A screenshot (or any image) as premultiplied BGRA, sRGB, top-left origin, rows
+    /// tightly packed (`width * 4` bytes). BGRA is what GPUI's `RenderImage` expects.
+    #[derive(Clone, PartialEq)]
+    pub struct CapturedImage {
+        pub width: u32,
+        pub height: u32,
+        /// Pixels per point of the display it came from (2.0 on Retina).
+        pub scale: f32,
+        pub bgra: Vec<u8>,
+    }
+
+    impl std::fmt::Debug for CapturedImage {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(
+                f,
+                "CapturedImage({}×{} @{}x)",
+                self.width, self.height, self.scale
+            )
+        }
+    }
+
+    /// Integer pixel rectangle, top-left origin.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct PixelRect {
+        pub x: u32,
+        pub y: u32,
+        pub w: u32,
+        pub h: u32,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum ImageFormat {
+        Png,
+        Jpeg,
+    }
+
+    impl ImageFormat {
+        pub fn extension(self) -> &'static str {
+            match self {
+                ImageFormat::Png => "png",
+                ImageFormat::Jpeg => "jpg",
+            }
+        }
+    }
+
+    impl CapturedImage {
+        pub fn new(width: u32, height: u32, scale: f32, bgra: Vec<u8>) -> Self {
+            debug_assert_eq!(bgra.len(), width as usize * height as usize * 4);
+            Self {
+                width,
+                height,
+                scale,
+                bgra,
+            }
+        }
+
+        /// Copy of `rect` (clamped to the image); `None` if empty.
+        pub fn crop(&self, rect: PixelRect) -> Option<CapturedImage> {
+            let x0 = rect.x.min(self.width);
+            let y0 = rect.y.min(self.height);
+            let x1 = rect.x.saturating_add(rect.w).min(self.width);
+            let y1 = rect.y.saturating_add(rect.h).min(self.height);
+            if x1 <= x0 || y1 <= y0 {
+                return None;
+            }
+            let (w, h) = (x1 - x0, y1 - y0);
+            let stride = self.width as usize * 4;
+            let mut out = Vec::with_capacity(w as usize * h as usize * 4);
+            for y in y0..y1 {
+                let start = y as usize * stride + x0 as usize * 4;
+                out.extend_from_slice(&self.bgra[start..start + w as usize * 4]);
+            }
+            Some(CapturedImage::new(w, h, self.scale, out))
+        }
+
+        /// Encode as PNG/JPEG (ImageIO on macOS), with DPI set from `scale`.
+        pub fn encode(&self, format: ImageFormat) -> Result<Vec<u8>, PlatformError> {
+            cap::encode(self, format)
+        }
+
+        /// Encode and write atomically; returns the byte size written.
+        pub fn save(&self, path: &Path, format: ImageFormat) -> Result<u64, PlatformError> {
+            let bytes = self.encode(format)?;
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| PlatformError(e.to_string()))?;
+            }
+            let tmp = path.with_extension("tmp");
+            std::fs::write(&tmp, &bytes)
+                .and_then(|_| std::fs::rename(&tmp, path))
+                .map_err(|e| PlatformError(format!("{}: {e}", path.display())))?;
+            Ok(bytes.len() as u64)
+        }
+
+        /// Decode PNG/JPEG/... bytes. `scale` is not stored in the file; pass it in.
+        pub fn decode(bytes: &[u8], scale: f32) -> Result<CapturedImage, PlatformError> {
+            cap::decode(bytes, scale)
+        }
+
+        pub fn load(path: &Path, scale: f32) -> Result<CapturedImage, PlatformError> {
+            let bytes = std::fs::read(path).map_err(|e| PlatformError(e.to_string()))?;
+            Self::decode(&bytes, scale)
+        }
+
+        /// Resampled copy (high-quality interpolation), e.g. 2x → 1x export.
+        pub fn resized(&self, width: u32, height: u32) -> Result<CapturedImage, PlatformError> {
+            cap::resized(self, width, height)
+        }
+
+        /// Stroke/fill vector shapes onto the image in pixel coordinates (export of
+        /// annotations). Antialiased.
+        pub fn draw(&mut self, shapes: &[Shape]) -> Result<(), PlatformError> {
+            cap::draw(self, shapes)
+        }
+    }
+
+    /// Straight (non-premultiplied) RGBA, 0..=1.
+    pub type Rgba = [f32; 4];
+
+    /// A vector shape drawn by [`CapturedImage::draw`]. Coordinates are image pixels.
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum Shape {
+        Line {
+            from: (f32, f32),
+            to: (f32, f32),
+            width: f32,
+            color: Rgba,
+        },
+        StrokeRect {
+            rect: (f32, f32, f32, f32),
+            width: f32,
+            color: Rgba,
+        },
+        FillPolygon {
+            points: Vec<(f32, f32)>,
+            color: Rgba,
+        },
+    }
+
+    /// Capture one whole display (`display_id` as in [`crate::displays`]) at native
+    /// resolution, excluding Kestrel's own windows. `done` runs on a background thread.
+    pub fn capture_display(
+        display_id: u32,
+        done: impl FnOnce(Result<CapturedImage, PlatformError>) + Send + 'static,
+    ) {
+        cap::capture_display(display_id, Box::new(done))
+    }
+
+    /// Display under the mouse pointer.
+    pub fn display_under_cursor() -> Option<u32> {
+        cap::display_under_cursor()
+    }
+
+    /// Return freed heap memory to the OS now. Large image buffers freed by `free()` stay
+    /// in the allocator's cache (and in phys_footprint) otherwise; call after closing a
+    /// capture surface so the app drops back to its idle footprint.
+    pub fn trim_memory() {
+        cap::trim_memory()
+    }
+
+    /// Put encoded PNG bytes on the clipboard. `internal` adds Kestrel's own marker type
+    /// so Kestrel's clipboard history skips it (the capture module records shots itself).
+    pub fn copy_png(png: &[u8], internal: bool) {
+        cap::copy_png(png, internal)
+    }
+
+    /// Global allocator that maps blocks of 1 MiB and more straight from the kernel
+    /// (`mmap`/`munmap`) and leaves everything smaller to the system allocator.
+    ///
+    /// Screenshots are 20+ MB BGRA buffers. Freed through `free()`, macOS keeps them in
+    /// the allocator's large-block cache / deferred-reclaim ring and they stay in
+    /// phys_footprint for minutes (measured 72–108 MB after closing a full-screen
+    /// annotator). Unmapping returns them at once (ADR-0030).
+    pub struct ReturningAllocator;
+
+    #[cfg(unix)]
+    mod returning {
+        use super::ReturningAllocator;
+        use std::alloc::{GlobalAlloc, Layout, System};
+
+        const THRESHOLD: usize = 1 << 20;
+        /// mmap returns page-aligned memory (16 KiB on Apple silicon, 4 KiB elsewhere).
+        const MAX_ALIGN: usize = 4096;
+
+        fn mapped(l: &Layout) -> bool {
+            l.size() >= THRESHOLD && l.align() <= MAX_ALIGN
+        }
+
+        unsafe fn map(size: usize) -> *mut u8 {
+            // SAFETY: anonymous private mapping; no file or fixed address involved.
+            let p = unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    size,
+                    libc::PROT_READ | libc::PROT_WRITE,
+                    libc::MAP_PRIVATE | libc::MAP_ANON,
+                    -1,
+                    0,
+                )
+            };
+            if p == libc::MAP_FAILED {
+                std::ptr::null_mut()
+            } else {
+                p.cast()
+            }
+        }
+
+        // SAFETY: every block is released by the same path that allocated it, decided by
+        // the layout, which Rust passes unchanged to `dealloc`.
+        unsafe impl GlobalAlloc for ReturningAllocator {
+            unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+                if mapped(&l) {
+                    unsafe { map(l.size()) }
+                } else {
+                    unsafe { System.alloc(l) }
+                }
+            }
+
+            unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+                if mapped(&l) {
+                    // Fresh anonymous pages are already zero.
+                    unsafe { map(l.size()) }
+                } else {
+                    unsafe { System.alloc_zeroed(l) }
+                }
+            }
+
+            unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+                if mapped(&l) {
+                    unsafe { libc::munmap(p.cast(), l.size()) };
+                } else {
+                    unsafe { System.dealloc(p, l) }
+                }
+            }
+
+            unsafe fn realloc(&self, p: *mut u8, l: Layout, new_size: usize) -> *mut u8 {
+                // SAFETY: `l.align()` is valid (from an existing layout).
+                let new = unsafe { Layout::from_size_align_unchecked(new_size, l.align()) };
+                if !mapped(&l) && !mapped(&new) {
+                    return unsafe { System.realloc(p, l, new_size) };
+                }
+                let q = unsafe { self.alloc(new) };
+                if !q.is_null() {
+                    unsafe {
+                        std::ptr::copy_nonoverlapping(p, q, l.size().min(new_size));
+                        self.dealloc(p, l);
+                    }
+                }
+                q
+            }
+        }
+    }
+
+    // ---- OCR / barcodes (run these in the `--ocr-worker` helper process, ADR-0020)
+
+    /// Normalized rectangle (0..1), top-left origin.
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct NormRect {
+        pub x: f32,
+        pub y: f32,
+        pub w: f32,
+        pub h: f32,
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct TextLine {
+        pub text: String,
+        pub confidence: f32,
+        pub bbox: NormRect,
+        /// Boxes of the byte ranges `find_spans` returned for this line.
+        pub spans: Vec<NormRect>,
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Barcode {
+        pub payload: String,
+        pub bbox: NormRect,
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum OcrLevel {
+        Fast,
+        Accurate,
+    }
+
+    /// Recognize text in encoded image bytes (synchronous, can take seconds).
+    /// `find_spans` maps a line's text to byte ranges whose boxes are wanted (PII).
+    pub fn recognize_text(
+        image: &[u8],
+        level: OcrLevel,
+        find_spans: &dyn Fn(&str) -> Vec<std::ops::Range<usize>>,
+    ) -> Result<Vec<TextLine>, PlatformError> {
+        cap::recognize_text(image, level, find_spans)
+    }
+
+    /// QR codes and other barcodes in encoded image bytes.
+    pub fn detect_barcodes(image: &[u8]) -> Result<Vec<Barcode>, PlatformError> {
+        cap::detect_barcodes(image)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn gradient(w: u32, h: u32) -> CapturedImage {
+            let mut px = Vec::new();
+            for y in 0..h {
+                for x in 0..w {
+                    px.extend_from_slice(&[x as u8, y as u8, 0, 255]);
+                }
+            }
+            CapturedImage::new(w, h, 2.0, px)
+        }
+
+        #[test]
+        fn crop_copies_and_clamps() {
+            let img = gradient(10, 8);
+            let c = img
+                .crop(PixelRect {
+                    x: 8,
+                    y: 6,
+                    w: 5,
+                    h: 5,
+                })
+                .unwrap();
+            assert_eq!((c.width, c.height), (2, 2));
+            assert_eq!(&c.bgra[..4], &[8, 6, 0, 255]);
+            assert!(
+                img.crop(PixelRect {
+                    x: 10,
+                    y: 0,
+                    w: 3,
+                    h: 3
+                })
+                .is_none()
+            );
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn returning_allocator_round_trips() {
+            use std::alloc::{GlobalAlloc, Layout};
+            let a = ReturningAllocator;
+            for size in [64, 1 << 20, 3 << 20] {
+                let l = Layout::from_size_align(size, 8).unwrap();
+                unsafe {
+                    let p = a.alloc_zeroed(l);
+                    assert!(!p.is_null());
+                    assert_eq!(*p.add(size - 1), 0);
+                    *p = 7;
+                    // Grow across the threshold and back; contents survive.
+                    let q = a.realloc(p, l, size * 2);
+                    assert_eq!(*q, 7);
+                    let l2 = Layout::from_size_align(size * 2, 8).unwrap();
+                    let r = a.realloc(q, l2, 32);
+                    assert_eq!(*r, 7);
+                    a.dealloc(r, Layout::from_size_align(32, 8).unwrap());
+                }
+            }
+        }
+
+        #[cfg(target_os = "macos")]
+        #[test]
+        fn png_round_trip_and_draw() {
+            let mut img = gradient(64, 32);
+            img.draw(&[Shape::Line {
+                from: (0., 16.),
+                to: (64., 16.),
+                width: 4.,
+                color: [1., 0., 0., 1.],
+            }])
+            .unwrap();
+            let png = img.encode(ImageFormat::Png).unwrap();
+            assert_eq!(&png[1..4], b"PNG");
+            let back = CapturedImage::decode(&png, 2.0).unwrap();
+            assert_eq!((back.width, back.height), (64, 32));
+            // The line is red (BGRA: R in byte 2) at row 16, and untouched at row 0.
+            let at = |x: usize, y: usize| &back.bgra[(y * 64 + x) * 4..(y * 64 + x) * 4 + 4];
+            assert!(
+                at(30, 16)[2] > 200 && at(30, 16)[1] < 60,
+                "{:?}",
+                at(30, 16)
+            );
+            assert_eq!(at(5, 0)[0], 5);
+            let half = back.resized(32, 16).unwrap();
+            assert_eq!(half.bgra.len(), 32 * 16 * 4);
+        }
+    }
+}

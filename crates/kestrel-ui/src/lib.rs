@@ -47,6 +47,16 @@ icons!(
     "search",
     "sliders",
     "text",
+    // ---- capture (Phase 3)
+    "arrow-up-right",
+    "chevrons-up-down",
+    "copy",
+    "crop",
+    "monitor",
+    "pencil",
+    "redact",
+    "scan-text",
+    "square",
 );
 
 /// Raw SVG bytes of the app logo, used for the menu-bar template image.

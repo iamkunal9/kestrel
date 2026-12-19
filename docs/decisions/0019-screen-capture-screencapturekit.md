@@ -1,6 +1,6 @@
 # 0019. Screen capture via ScreenCaptureKit, freeze-then-select native overlay, ImageIO encoding
 
-- **Status:** Proposed
+- **Status:** Accepted (overlay part superseded by 0028)
 - **Date:** 2026-12-19
 
 ## Context

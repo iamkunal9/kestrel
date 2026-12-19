@@ -27,7 +27,18 @@ pub fn theme_mode(a: Appearance) -> ThemeMode {
     }
 }
 
+// Returns multi-MB screenshot buffers to the OS on free (ADR-0030).
+#[cfg(feature = "capture")]
+#[global_allocator]
+static ALLOC: kestrel_platform::capture::ReturningAllocator =
+    kestrel_platform::capture::ReturningAllocator;
+
 fn main() {
+    // `kestrel --ocr-worker`: Vision OCR helper process (ADR-0020); never starts the UI.
+    #[cfg(feature = "capture")]
+    if let Some(code) = kestrel_mod_capture::worker_main_if_requested() {
+        std::process::exit(code)
+    }
     logger::init();
     let started = Instant::now();
     gpui_platform::application()

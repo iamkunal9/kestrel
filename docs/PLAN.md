@@ -58,10 +58,13 @@ Cross-platform: only `kestrel-platform` (and the Swift shim for voice) contains 
 - Clipboard settings pane.
 
 ### Phase 3 — Capture (Shottr replacement)
-- ScreenCaptureKit full/area capture; freeze-then-select overlay per display (borderless NSWindow covering notch/menu bar).
-- Annotator window (`KestrelShotAnnotator`): arrow, box, redact (pixelate), crop, copy/save/pin; ImageIO encode; copy PNG.
-- OCR/QR via Vision in `--ocr-worker` helper process; PII auto-blur.
-- Hotkeys ⇧⌘1/⇧⌘2/⌃⌥⌘O; Screenshots settings pane. Scrolling capture: Phase 3b.
+**Status: done (scrolling capture deferred to 3b).** ADR-0019, 0020 accepted; ADR-0028, 0029, 0030.
+- ScreenCaptureKit full/area capture; freeze-then-select overlay per display (borderless GPUI window via `configure_overlay`, covers notch/menu bar). ✅
+- Annotator window (`KestrelShotAnnotator`): arrow, box, redact (pixelate), crop, undo/redo, copy/save/pin, OCR; ImageIO encode; copy PNG (marked `dev.kestrel.internal`, recorded in the Shots feed). ✅
+- OCR/QR via Vision in `--ocr-worker` helper process (fast fallback when accurate stalls); PII auto-blur. ✅
+- Hotkeys ⇧⌘1/⇧⌘2/⌃⌥⌘O; Screenshots settings pane; popover card; Shots feed reopens the annotator. ✅ Scrolling capture: Phase 3b.
+- Measured (release + `dev-shaders`, 2940×1912 display): idle 11 MB; area overlay 115–137 MB; annotator on a full-display shot 127–198 MB; **28 MB 10 s after closing** (1280×720 shot: 24 MB; residue is GPUI window teardown, see ADR-0028). OCR helper: 0.3–3 s fast mode, 31–111 MB peak in its own process, gone on exit; accurate stalls > 8 s in unsigned builds (ADR-0029). Binary +187 KB.
+- QA hooks: `KESTREL_OPEN=capture:full|area|ocr|annotate=<png>|pin=<png>`, `KESTREL_CAPTURE_SELECT=x,y,w,h`, `KESTREL_CAPTURE_AUTOCLOSE=<s>`, `KESTREL_CAPTURE_DEMO=1`.
 
 ### Phase 4 — Voice (Wispr Flow replacement)
 - Hold-fn event tap (Accessibility), fn-usage onboarding; cpal capture only while held; level meter.

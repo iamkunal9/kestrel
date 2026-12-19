@@ -1,3 +1,5 @@
+#[cfg(feature = "capture")]
+pub mod capture;
 mod displays;
 pub mod fn_tap;
 pub mod hotkeys;
