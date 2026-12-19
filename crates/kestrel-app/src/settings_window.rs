@@ -653,7 +653,9 @@ impl Render for SettingsContent {
 
 /// Dev aid: `KESTREL_SCROLL_BENCH=1 KESTREL_OPEN=settings:<pane>` scrolls the pane every
 /// display frame for 5 s (moving the offset and notifying the view, as a scroll wheel
-/// does) and prints fps and this process's CPU % of one core.
+/// does) and prints fps and this process's CPU % of one core. That figure is CPU time, which
+/// on Apple silicon is mostly E-core time at ~1 GHz for this load: compare instruction
+/// counts (`proc_pid_rusage` `ri_instructions`) when comparing builds.
 fn scroll_bench(content: Entity<SettingsContent>, window: &mut Window) {
     struct Run {
         content: Entity<SettingsContent>,
@@ -663,7 +665,12 @@ fn scroll_bench(content: Entity<SettingsContent>, window: &mut Window) {
     }
     fn tick(mut run: Run, window: &mut Window, cx: &mut App) {
         let t = run.started.elapsed().as_secs_f32();
-        if t >= 6.0 {
+        // KESTREL_SCROLL_BENCH_SECS lengthens the run (default 6 s) for sampling profilers.
+        let total = std::env::var("KESTREL_SCROLL_BENCH_SECS")
+            .ok()
+            .and_then(|v| v.parse::<f32>().ok())
+            .unwrap_or(6.0);
+        if t >= total {
             let after = kestrel_platform::ProcessSample::now();
             let secs = t - 1.0;
             eprintln!(
@@ -681,14 +688,22 @@ fn scroll_bench(content: Entity<SettingsContent>, window: &mut Window) {
             run.frames += 1;
         }
         // KESTREL_SCROLL_BENCH=static re-renders without moving: isolates the fixed
-        // per-frame cost from the cost of scrolling content.
-        if std::env::var("KESTREL_SCROLL_BENCH").as_deref() != Ok("static") {
-            let scroll = run.content.read(cx).scroll.clone();
-            let max = scroll.max_offset().y.as_f32().max(1.0);
-            let y = (t * 3.0).sin().abs() * max;
-            scroll.set_offset(point(px(0.), px(-y)));
+        // per-frame cost from the cost of scrolling content. `reuse` re-renders only the
+        // window root, so the cached pane is replayed: the floor a frame can cost.
+        let mode = std::env::var("KESTREL_SCROLL_BENCH").unwrap_or_default();
+        if mode == "reuse" {
+            if let Some(Some(root)) = window.root::<SettingsWindow>() {
+                root.update(cx, |_, cx| cx.notify());
+            }
+        } else {
+            if mode != "static" {
+                let scroll = run.content.read(cx).scroll.clone();
+                let max = scroll.max_offset().y.as_f32().max(1.0);
+                let y = (t * 3.0).sin().abs() * max;
+                scroll.set_offset(point(px(0.), px(-y)));
+            }
+            run.content.update(cx, |_, cx| cx.notify());
         }
-        run.content.update(cx, |_, cx| cx.notify());
         window.on_next_frame(move |window, cx| tick(run, window, cx));
     }
     let run = Run {
