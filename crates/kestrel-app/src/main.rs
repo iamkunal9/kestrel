@@ -120,7 +120,7 @@ fn toggle_popover_from_hotkey(cx: &mut App) {
     }
 }
 
-/// Dev aid for screenshots/tests: `KESTREL_OPEN=popover|settings[:pane]` opens a surface
+/// Dev aid for screenshots/tests: `KESTREL_OPEN=popover|settings[:pane]|hotkey:<id>` opens a surface
 /// at launch without clicking the menu bar.
 fn dev_open_on_launch(cx: &mut App) {
     let Ok(what) = std::env::var("KESTREL_OPEN") else {
@@ -158,6 +158,17 @@ fn dev_open_on_launch(cx: &mut App) {
                 }),
                 cx,
             );
+        }
+        // `hotkey:<id>` runs a registered global shortcut, e.g. clipboard.quick_paste.
+        ("hotkey", Some(id)) => {
+            let run = cx
+                .try_global::<hotkeys::AppHotkeys>()
+                .and_then(|h| h.list.iter().find(|r| r.hotkey.id == id))
+                .map(|r| r.hotkey.run.clone());
+            match run {
+                Some(run) => run(cx),
+                None => log::warn!("KESTREL_OPEN: no hotkey {id}"),
+            }
         }
         _ => log::warn!("KESTREL_OPEN: unknown surface {what}"),
     }

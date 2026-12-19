@@ -151,6 +151,11 @@ pub trait Module: 'static {
     }
     /// A feed item from this module was chosen (paste a clip, open a shot...).
     fn open_item(&self, _key: u64, _window: &mut Window, _cx: &mut App) {}
+    /// The popover footer's primary button (e.g. clipboard "Paste Latest"). The shell
+    /// shows the first enabled module's action; `None` when there is nothing to do.
+    fn primary_action(&self, _cx: &App) -> Option<Command> {
+        None
+    }
 }
 
 /// All compiled-in modules, in display order.

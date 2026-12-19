@@ -334,3 +334,103 @@ mod tests {
         assert!(b.cpu_percent_since(&a) >= 0.0);
     }
 }
+
+// ---------------------------------------------------------------- clipboard (ADR-0018)
+
+/// Clipboard-history primitives: pasteboard snapshots and writes, privacy state, image
+/// re-encoding, poll-scheduling probes, randomness and the history key in the OS
+/// secret store.
+pub mod clipboard {
+    use super::*;
+
+    /// Image bytes as found on the pasteboard.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct ImageData {
+        pub bytes: Vec<u8>,
+        /// `false` means another format (TIFF): call [`to_png`] before storing.
+        pub png: bool,
+    }
+
+    /// What the pasteboard holds after a change.
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    pub struct Snapshot {
+        pub change_count: isize,
+        /// Transient, auto-generated or written by Kestrel itself: never record.
+        pub skip: bool,
+        /// Marked concealed (passwords): RAM only, never persisted.
+        pub concealed: bool,
+        /// `org.nspasteboard.source`, when the writer declared itself.
+        pub source_bundle_id: Option<String>,
+        pub text: Option<String>,
+        pub rtf: Option<Vec<u8>>,
+        pub html: Option<Vec<u8>>,
+        pub files: Vec<PathBuf>,
+        pub image: Option<ImageData>,
+    }
+
+    /// What to put on the pasteboard. Always marked as Kestrel's own (transient) write.
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct Payload<'a> {
+        pub text: Option<&'a str>,
+        pub rtf: Option<&'a [u8]>,
+        pub html: Option<&'a [u8]>,
+        pub png: Option<&'a [u8]>,
+        pub files: &'a [PathBuf],
+        pub concealed: bool,
+    }
+
+    /// Pasteboard privacy setting for Kestrel (macOS 15.4+ `NSPasteboard.accessBehavior`).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Access {
+        /// Never prompted yet; the first background read may show a system alert.
+        Default,
+        /// The system asks on reads.
+        Ask,
+        AlwaysAllow,
+        /// Reads return nothing: recording is impossible.
+        AlwaysDeny,
+        /// The OS has no such setting (older macOS, other platforms).
+        Unsupported,
+    }
+
+    pub fn change_count() -> isize {
+        imp::clipboard::change_count()
+    }
+    /// Read the current contents. Representations larger than `max_bytes` are skipped.
+    pub fn read(max_bytes: usize) -> Snapshot {
+        imp::clipboard::read(max_bytes)
+    }
+    /// Replace the pasteboard contents; returns the new change count.
+    pub fn write(payload: &Payload) -> isize {
+        imp::clipboard::write(payload)
+    }
+    pub fn access() -> Access {
+        imp::clipboard::access()
+    }
+    pub fn open_privacy_settings() {
+        imp::clipboard::open_privacy_settings()
+    }
+    /// Re-encode an image (e.g. TIFF) as PNG. Safe to call off the main thread.
+    pub fn to_png(image: &[u8]) -> Option<Vec<u8>> {
+        imp::clipboard::to_png(image)
+    }
+    /// Seconds since the last keyboard/mouse input anywhere in the session.
+    pub fn input_idle_seconds() -> f64 {
+        imp::clipboard::input_idle_seconds()
+    }
+    pub fn screen_locked() -> bool {
+        imp::clipboard::screen_locked()
+    }
+    /// Cryptographically secure random bytes.
+    pub fn random_bytes(buf: &mut [u8]) {
+        imp::clipboard::random_bytes(buf)
+    }
+    /// Get (or create) a 32-byte secret in the OS keychain. May block on a system prompt:
+    /// call off the main thread.
+    pub fn keychain_key(service: &str, account: &str) -> Result<[u8; 32], PlatformError> {
+        imp::clipboard::keychain_key(service, account)
+    }
+    pub fn keychain_delete(service: &str, account: &str) {
+        imp::clipboard::keychain_delete(service, account)
+    }
+}

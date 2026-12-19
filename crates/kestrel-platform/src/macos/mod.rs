@@ -1,3 +1,4 @@
+pub mod clipboard;
 mod displays;
 pub mod fn_tap;
 pub mod hotkeys;

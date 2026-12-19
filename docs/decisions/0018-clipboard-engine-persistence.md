@@ -1,6 +1,6 @@
 # 0018. Clipboard engine: hand-rolled pasteboard watcher, append-only encrypted log, hand-rolled fuzzy search
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-19
 
 ## Context

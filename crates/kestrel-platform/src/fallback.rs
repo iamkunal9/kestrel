@@ -40,3 +40,43 @@ impl StatusItem {
 pub fn displays() -> Vec<DisplayGeometry> {
     Vec::new()
 }
+
+pub mod clipboard {
+    use crate::PlatformError;
+    use crate::clipboard::{Access, Payload, Snapshot};
+    use std::io::Read;
+
+    pub fn change_count() -> isize {
+        0
+    }
+    pub fn read(_: usize) -> Snapshot {
+        Snapshot {
+            skip: true,
+            ..Default::default()
+        }
+    }
+    pub fn write(_: &Payload) -> isize {
+        0
+    }
+    pub fn access() -> Access {
+        Access::Unsupported
+    }
+    pub fn open_privacy_settings() {}
+    pub fn to_png(_: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
+    pub fn input_idle_seconds() -> f64 {
+        0.0
+    }
+    pub fn screen_locked() -> bool {
+        false
+    }
+    pub fn random_bytes(buf: &mut [u8]) {
+        let ok = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(buf));
+        assert!(ok.is_ok(), "no secure randomness available");
+    }
+    pub fn keychain_key(_: &str, _: &str) -> Result<[u8; 32], PlatformError> {
+        Err(PlatformError("no keychain on this OS yet".into()))
+    }
+    pub fn keychain_delete(_: &str, _: &str) {}
+}
