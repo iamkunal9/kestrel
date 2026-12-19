@@ -2,17 +2,22 @@
 //!
 //! Lifecycle (ADR-0012): created when the status item is clicked, destroyed on Esc,
 //! click-outside or a second click. Nothing about it stays in memory while closed.
+//!
+//! The window root draws only the header; everything below it is a `PopoverBody` view
+//! drawn with `Entity::cached`, so the 2 s telemetry tick re-renders the header and not
+//! the deck and feed (ADR-0048).
 
 use crate::commands;
-use crate::telemetry::{self, Telemetry};
+use crate::telemetry::{TelemetryFormat, TelemetryModel, TelemetryText};
 use gpui::{
-    App, AppContext, Bounds, Context, DisplayId, FocusHandle, Focusable, Global,
+    App, AppContext, Bounds, Context, DisplayId, Entity, FocusHandle, Focusable, Global,
     InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Task, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowHandle, WindowKind, WindowOptions, div, point, prelude::FluentBuilder, px, size,
+    StatefulInteractiveElement, StyleRefinement, Styled, Window, WindowBackgroundAppearance,
+    WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, prelude::FluentBuilder, px,
+    size,
 };
-use kestrel_core::{FeedItem, FeedKind, feed::merge_recent, format::relative_age};
-use kestrel_module_api::{Command, ModuleRegistry, settings};
+use kestrel_core::{FeedItem, FeedKind, PreparedQuery, feed::merge_recent, format::relative_age};
+use kestrel_module_api::{Command, ModuleRegistry, settings_ref};
 use kestrel_platform::StatusClick;
 use kestrel_ui::components::{
     ButtonKind, Tone, badge, button, icon, icon_button, keycap, muted, segmented,
@@ -93,6 +98,9 @@ fn open(click: StatusClick, cx: &mut App) {
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
+        // No 30 fps cap while inactive or in Low Power Mode (ADR-0049).
+        inactive_frame_interval: None,
+        low_power_frame_interval: None,
         ..Default::default()
     };
     cx.default_global::<PopoverState>().opening = true;
@@ -129,24 +137,22 @@ fn mark_closed(closing: Option<gpui::AnyWindowHandle>, cx: &mut App) {
 }
 
 /// A search result: a command or a feed item.
+#[derive(Clone)]
 enum Hit {
     Command(Command),
     Item(FeedItem),
 }
 
+/// The window root: header (status badge, telemetry, settings button) above the cached
+/// body.
 pub struct Popover {
-    focus: FocusHandle,
-    query: String,
-    tab: usize,
-    selected: usize,
-    telemetry: Option<Telemetry>,
-    _ticker: Option<Task<()>>,
+    body: Entity<PopoverBody>,
+    telemetry: Option<Entity<TelemetryText>>,
 }
 
 impl Popover {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
-        window.focus(&focus, cx);
+        let body = cx.new(|cx| PopoverBody::new(window, cx));
 
         // Close when another app or window takes focus (click outside).
         cx.observe_window_activation(window, |_, window, cx| {
@@ -159,31 +165,95 @@ impl Popover {
         cx.observe_window_appearance(window, |_, _, cx| Theme::refresh(cx))
             .detach();
 
-        let show_metrics = settings(cx).show_metrics;
-        let ticker = show_metrics.then(|| {
-            cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor().timer(telemetry::INTERVAL).await;
-                    let alive = this.update(cx, |this, cx| {
-                        if let Some(t) = this.telemetry.as_mut() {
-                            t.tick();
-                        }
-                        cx.notify();
-                    });
-                    if alive.is_err() {
-                        break;
-                    }
-                }
-            })
+        let show_metrics = settings_ref(cx).is_some_and(|s| s.show_metrics);
+        let telemetry = show_metrics.then(|| {
+            let model = cx.new(TelemetryModel::new);
+            cx.new(|cx| TelemetryText::new(model, TelemetryFormat::CpuMem, cx))
         });
+        Self { body, telemetry }
+    }
 
+    fn header(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let c = t.colors;
+        let status = ModuleRegistry::enabled(cx)
+            .iter()
+            .find_map(|m| m.status(cx));
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(space::SM)
+            .px(space::MD)
+            .py(space::SM)
+            .bg(if t.is_dark {
+                c.surface_container_low
+            } else {
+                c.surface_container_lowest
+            })
+            .border_b(HAIRLINE)
+            .border_color(c.outline_variant)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(space::SM)
+                    .child(
+                        div()
+                            .size(px(28.))
+                            .rounded(radius::DEFAULT)
+                            .bg(c.accent)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon("kestrel", 16., c.on_accent)),
+                    )
+                    .child(div().t_title_md().text_color(c.on_surface).child("Kestrel"))
+                    .child(match status {
+                        Some(text) => badge(t, text, Tone::Accent),
+                        None => badge(t, "Ready", Tone::Neutral),
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(space::SM)
+                    .children(self.telemetry.clone())
+                    .child(
+                        icon_button(t, "open-settings", "sliders").on_click(cx.listener(
+                            |_, _, window, cx| {
+                                mark_closed(Some(window.window_handle()), cx);
+                                window.remove_window();
+                                crate::settings_window::open(None, cx);
+                            },
+                        )),
+                    ),
+            )
+    }
+}
+
+/// Search, module deck, feed / results and footer: everything that does not change on a
+/// telemetry tick.
+pub struct PopoverBody {
+    focus: FocusHandle,
+    query: String,
+    tab: usize,
+    selected: usize,
+    /// Search results for the query they were computed for; rebuilt when it changes,
+    /// never per frame.
+    hits: Option<(String, Vec<Hit>)>,
+}
+
+impl PopoverBody {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         Self {
             focus,
             query: String::new(),
             tab: 0,
             selected: 0,
-            telemetry: show_metrics.then(Telemetry::new),
-            _ticker: ticker,
+            hits: None,
         }
     }
 
@@ -192,28 +262,12 @@ impl Popover {
         window.remove_window();
     }
 
-    fn hits(&self, cx: &App) -> Vec<Hit> {
-        let q = self.query.trim();
-        let mut scored: Vec<(i32, Hit)> = commands::all(cx)
-            .into_iter()
-            .filter_map(|c| {
-                kestrel_core::score(q, &c.haystack()).map(|m| (m.score, Hit::Command(c)))
-            })
-            .collect();
-        for module in ModuleRegistry::enabled(cx) {
-            for item in module.recent(200, cx) {
-                let text = format!("{} {}", item.title, item.subtitle);
-                if let Some(m) = kestrel_core::score(q, &text) {
-                    scored.push((m.score, Hit::Item(item)));
-                }
-            }
+    /// The cached hits for the current query (computed once per query change).
+    fn hits(&mut self, cx: &App) -> &[Hit] {
+        if self.hits.as_ref().is_none_or(|(q, _)| *q != self.query) {
+            self.hits = Some((self.query.clone(), compute_hits(&self.query, cx)));
         }
-        scored.sort_by_key(|h| std::cmp::Reverse(h.0));
-        scored
-            .into_iter()
-            .take(MAX_RESULTS)
-            .map(|(_, h)| h)
-            .collect()
+        self.hits.as_ref().map(|(_, h)| h.as_slice()).unwrap_or(&[])
     }
 
     fn feed(&self, cx: &App) -> Vec<FeedItem> {
@@ -226,7 +280,7 @@ impl Popover {
     }
 
     fn run_hit(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(hit) = self.hits(cx).into_iter().nth(index) else {
+        let Some(hit) = self.hits(cx).get(index).cloned() else {
             return;
         };
         self.close(window, cx);
@@ -292,68 +346,6 @@ impl Popover {
     }
 
     // ------------------------------------------------------------ sections
-
-    fn header(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let c = t.colors;
-        let status = ModuleRegistry::enabled(cx)
-            .iter()
-            .find_map(|m| m.status(cx));
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(space::SM)
-            .px(space::MD)
-            .py(space::SM)
-            .bg(if t.is_dark {
-                c.surface_container_low
-            } else {
-                c.surface_container_lowest
-            })
-            .border_b(HAIRLINE)
-            .border_color(c.outline_variant)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(space::SM)
-                    .child(
-                        div()
-                            .size(px(28.))
-                            .rounded(radius::DEFAULT)
-                            .bg(c.accent)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon("kestrel", 16., c.on_accent)),
-                    )
-                    .child(div().t_title_md().text_color(c.on_surface).child("Kestrel"))
-                    .child(match status {
-                        Some(text) => badge(t, text, Tone::Accent),
-                        None => badge(t, "Ready", Tone::Neutral),
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(space::SM)
-                    .children(self.telemetry.as_ref().map(|tm| {
-                        div()
-                            .t_mono_sm()
-                            .text_color(c.on_surface_variant)
-                            .child(format!("{} · {}", tm.cpu_text(), tm.mem_text()))
-                    }))
-                    .child(
-                        icon_button(t, "open-settings", "sliders").on_click(cx.listener(
-                            |this, _, window, cx| {
-                                this.close(window, cx);
-                                crate::settings_window::open(None, cx);
-                            },
-                        )),
-                    ),
-            )
-    }
 
     fn search_field(&self, t: &Theme, window: &Window) -> impl IntoElement + use<> {
         let c = t.colors;
@@ -523,9 +515,9 @@ impl Popover {
         }))
     }
 
-    fn results(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn results(&mut self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = t.colors;
-        let hits = self.hits(cx);
+        let hits = self.hits(cx).to_vec();
         let selected = self.selected.min(hits.len().saturating_sub(1));
         let list = div()
             .id("results")
@@ -668,6 +660,34 @@ fn row_text(
         )
 }
 
+/// Commands and recent items matching `query`, best first. The query is prepared once
+/// for every candidate.
+fn compute_hits(query: &str, cx: &App) -> Vec<Hit> {
+    let q = PreparedQuery::new(query);
+    let mut scored: Vec<(i32, Hit)> = commands::all(cx)
+        .into_iter()
+        .filter_map(|c| q.score(&c.haystack()).map(|m| (m.score, Hit::Command(c))))
+        .collect();
+    let mut text = String::new();
+    for module in ModuleRegistry::enabled(cx) {
+        for item in module.recent(200, cx) {
+            text.clear();
+            text.push_str(&item.title);
+            text.push(' ');
+            text.push_str(&item.subtitle);
+            if let Some(m) = q.score(&text) {
+                scored.push((m.score, Hit::Item(item)));
+            }
+        }
+    }
+    scored.sort_by_key(|h| std::cmp::Reverse(h.0));
+    scored
+        .into_iter()
+        .take(MAX_RESULTS)
+        .map(|(_, h)| h)
+        .collect()
+}
+
 fn open_item(item: &FeedItem, window: &mut Window, cx: &mut App) {
     if let Some(module) = ModuleRegistry::get(item.module, cx) {
         module.open_item(item.key, window, cx);
@@ -675,18 +695,44 @@ fn open_item(item: &FeedItem, window: &mut Window, cx: &mut App) {
 }
 
 impl Focusable for Popover {
-    fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.body.read(cx).focus.clone()
     }
 }
 
 impl Render for Popover {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _timer = kestrel_ui::RenderTimer::start("popover");
         let t = Theme::get(cx);
         let c = t.colors;
-        let searching = !self.query.trim().is_empty();
         let header = self.header(&t, cx);
+        div()
+            .id("popover")
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .rounded(radius::LG)
+            .border(HAIRLINE)
+            .border_color(c.outline_variant)
+            .bg(c.surface)
+            .text_color(c.on_surface)
+            .t_body_md()
+            .child(header)
+            // Reused as is unless the body itself was notified or windows were refreshed.
+            .child(
+                self.body
+                    .clone()
+                    .cached(StyleRefinement::default().flex_1().min_h_0().w_full()),
+            )
+    }
+}
+
+impl Render for PopoverBody {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _timer = kestrel_ui::RenderTimer::start("popover-body");
+        let t = Theme::get(cx);
+        let searching = !self.query.trim().is_empty();
         let search = self.search_field(&t, window);
         let body = if searching {
             div()
@@ -710,20 +756,12 @@ impl Render for Popover {
                 .child(feed)
         };
         div()
-            .id("popover")
+            .id("popover-body")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
             .flex()
             .flex_col()
-            .overflow_hidden()
-            .rounded(radius::LG)
-            .border(HAIRLINE)
-            .border_color(c.outline_variant)
-            .bg(c.surface)
-            .text_color(c.on_surface)
-            .t_body_md()
-            .child(header)
             .child(
                 div()
                     .flex_1()

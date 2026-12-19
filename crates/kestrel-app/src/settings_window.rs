@@ -1,15 +1,19 @@
 //! Settings window (designs: `QuipBarSettings*`). The sidebar lists every registered
 //! module's pane plus General; created on demand, destroyed on close (ADR-0012).
+//!
+//! The window root draws the sidebar; the scrolling pane is a `SettingsContent` view
+//! drawn with `Entity::cached`, so the 2 s telemetry tick in the sidebar footer does not
+//! rebuild the pane (ADR-0048).
 
-use crate::telemetry::{self, Telemetry};
+use crate::telemetry::{TelemetryFormat, TelemetryModel, TelemetryText};
 use gpui::{
-    App, AppContext, Bounds, Context, Global, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Task, TitlebarOptions, Window,
-    WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, prelude::FluentBuilder, px,
-    size,
+    App, AppContext, Bounds, Context, Entity, Global, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
+    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point,
+    prelude::FluentBuilder, px, size,
 };
 use kestrel_core::settings::Appearance;
-use kestrel_module_api::{ModuleRegistry, set_module_enabled, settings, update_settings};
+use kestrel_module_api::{ModuleRegistry, set_module_enabled, settings_ref, update_settings};
 use kestrel_ui::components::{
     Tone, badge, checkbox, icon, keycap, list_group, list_row, muted, pane_header, section_title,
     segmented,
@@ -29,7 +33,10 @@ pub fn open(pane: Option<&'static str>, cx: &mut App) {
     if let Some(handle) = cx.default_global::<SettingsState>().0 {
         let focused = handle.update(cx, |this, window, cx| {
             if let Some(p) = pane {
-                this.pane = p.into();
+                this.content.update(cx, |content, cx| {
+                    content.pane = p.into();
+                    cx.notify();
+                });
             }
             window.activate_window();
             cx.notify();
@@ -51,6 +58,9 @@ pub fn open(pane: Option<&'static str>, cx: &mut App) {
         focus: true,
         show: true,
         is_resizable: false,
+        // No 30 fps cap while inactive or in Low Power Mode (ADR-0049).
+        inactive_frame_interval: None,
+        low_power_frame_interval: None,
         ..Default::default()
     };
     let first = pane.map(SharedString::from).unwrap_or_else(|| {
@@ -72,55 +82,57 @@ pub fn open(pane: Option<&'static str>, cx: &mut App) {
     .detach();
 }
 
+/// The window root: sidebar (navigation + telemetry) beside the cached pane.
 pub struct SettingsWindow {
+    content: Entity<SettingsContent>,
+    telemetry: Entity<TelemetryText>,
+}
+
+/// The selected pane, scrolled; re-rendered only when notified or windows refresh.
+pub struct SettingsContent {
     pane: SharedString,
     focus: gpui::FocusHandle,
     /// Hotkey id whose shortcut is being recorded.
     recording: Option<&'static str>,
-    telemetry: Telemetry,
-    _ticker: Task<()>,
+    /// "… footprint" line in the General pane.
+    footprint: Entity<TelemetryText>,
 }
 
 impl SettingsWindow {
     fn new(pane: SharedString, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe_window_appearance(window, |_, _, cx| Theme::refresh(cx))
             .detach();
-        // Permissions change in System Settings; re-check whenever we regain focus.
+        // Permissions and the login item change in System Settings; re-check whenever we
+        // regain focus.
         cx.observe_window_activation(window, |_, window, cx| {
             if window.is_window_active() {
                 kestrel_module_api::permissions::refresh_permissions(cx);
+                crate::login_item::refresh(cx);
             }
         })
         .detach();
         kestrel_module_api::permissions::refresh_permissions(cx);
-        let focus = cx.focus_handle();
-        window.focus(&focus, cx);
-        let ticker = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(telemetry::INTERVAL).await;
-                if this
-                    .update(cx, |this, cx| {
-                        this.telemetry.tick();
-                        cx.notify();
-                    })
-                    .is_err()
-                {
-                    break;
-                }
+        crate::login_item::refresh(cx);
+        let model = cx.new(TelemetryModel::new);
+        let telemetry = cx.new(|cx| TelemetryText::new(model.clone(), TelemetryFormat::MemCpu, cx));
+        let footprint = cx.new(|cx| TelemetryText::new(model, TelemetryFormat::Footprint, cx));
+        let content = cx.new(|cx| {
+            let focus = cx.focus_handle();
+            window.focus(&focus, cx);
+            SettingsContent {
+                pane,
+                focus,
+                recording: None,
+                footprint,
             }
         });
-        Self {
-            pane,
-            focus,
-            recording: None,
-            telemetry: Telemetry::new(),
-            _ticker: ticker,
-        }
+        Self { content, telemetry }
     }
 
     fn sidebar(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = t.colors;
-        let s = settings(cx);
+        let current = self.content.read(cx).pane.clone();
+        let enabled = |id: &str| settings_ref(cx).is_none_or(|s| s.is_enabled(id));
         let mut entries: Vec<(SharedString, &'static str, &'static str, bool)> =
             ModuleRegistry::all(cx)
                 .iter()
@@ -129,7 +141,7 @@ impl SettingsWindow {
                         SharedString::from(m.id()),
                         m.icon(),
                         m.settings_label(),
-                        s.is_enabled(m.id()),
+                        enabled(m.id()),
                     )
                 })
                 .collect();
@@ -154,7 +166,7 @@ impl SettingsWindow {
                     .flex_col()
                     .gap(px(2.))
                     .children(entries.into_iter().map(|(id, icon_name, label, enabled)| {
-                        let active = self.pane == id;
+                        let active = current == id;
                         let target = id.clone();
                         div()
                             .id(SharedString::from(format!("nav-{id}")))
@@ -173,8 +185,11 @@ impl SettingsWindow {
                             })
                             .when(!enabled, |d| d.opacity(0.5))
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.pane = target.clone();
-                                cx.notify();
+                                let target = target.clone();
+                                this.content.update(cx, |content, cx| {
+                                    content.pane = target;
+                                    cx.notify();
+                                });
                             }))
                             .child(icon(
                                 icon_name,
@@ -210,22 +225,37 @@ impl SettingsWindow {
                                     .child(concat!("v", env!("CARGO_PKG_VERSION"))),
                             ),
                     )
-                    .child(
-                        div()
-                            .t_mono_sm()
-                            .text_color(c.on_surface_variant)
-                            .child(format!(
-                                "{} RAM · {} CPU",
-                                self.telemetry.mem_text(),
-                                self.telemetry.cpu_text()
-                            )),
-                    ),
+                    .child(self.telemetry.clone()),
             )
     }
+}
 
+/// The scalar settings the General pane shows, copied out so the pane can keep using
+/// `cx` mutably (no clone of the whole `Settings`).
+struct GeneralValues {
+    appearance: Appearance,
+    use_system_accent: bool,
+    show_metrics: bool,
+}
+
+impl SettingsContent {
     fn general(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = t.colors;
-        let s = settings(cx);
+        let s = settings_ref(cx).map_or_else(
+            || {
+                let d = kestrel_core::Settings::default();
+                GeneralValues {
+                    appearance: d.appearance,
+                    use_system_accent: d.use_system_accent,
+                    show_metrics: d.show_metrics,
+                }
+            },
+            |s| GeneralValues {
+                appearance: s.appearance,
+                use_system_accent: s.use_system_accent,
+                show_metrics: s.show_metrics,
+            },
+        );
         let appearance_index = match s.appearance {
             Appearance::System => 0,
             Appearance::Light => 1,
@@ -248,6 +278,10 @@ impl SettingsWindow {
         };
 
         let modules = ModuleRegistry::all(cx);
+        let enabled: Vec<bool> = modules
+            .iter()
+            .map(|m| settings_ref(cx).is_none_or(|s| s.is_enabled(m.id())))
+            .collect();
         div()
             .flex()
             .flex_col()
@@ -345,7 +379,7 @@ impl SettingsWindow {
             .child(
                 list_group(t).children(modules.iter().enumerate().map(|(i, m)| {
                     let id = m.id();
-                    let enabled = s.is_enabled(id);
+                    let enabled = enabled[i];
                     div()
                         .id(SharedString::from(format!("module-{id}")))
                         .cursor_pointer()
@@ -391,12 +425,7 @@ impl SettingsWindow {
                                     .text_color(c.on_surface)
                                     .child("GPUI Metal Renderer"),
                             )
-                            .child(div().t_mono_sm().text_color(c.on_surface_variant).child(
-                                format!(
-                                    "{} footprint · 0 background webviews",
-                                    self.telemetry.mem_text()
-                                ),
-                            )),
+                            .child(self.footprint.clone()),
                     )
                     .child(
                         kestrel_ui::components::button(
@@ -411,7 +440,7 @@ impl SettingsWindow {
     }
 }
 
-impl SettingsWindow {
+impl SettingsContent {
     fn shortcuts(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = t.colors;
         let rows: Vec<_> = cx
@@ -562,11 +591,31 @@ impl SettingsWindow {
 }
 
 impl Render for SettingsWindow {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _timer = kestrel_ui::RenderTimer::start("settings");
         let t = Theme::get(cx);
         let c = t.colors;
         let sidebar = self.sidebar(&t, cx);
+        div()
+            .size_full()
+            .flex()
+            .bg(c.surface)
+            .text_color(c.on_surface)
+            .t_body_md()
+            .child(sidebar)
+            // Reused as is unless the pane itself was notified or windows were refreshed.
+            .child(
+                self.content
+                    .clone()
+                    .cached(StyleRefinement::default().flex_1().min_w_0().h_full()),
+            )
+    }
+}
+
+impl Render for SettingsContent {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _timer = kestrel_ui::RenderTimer::start("settings-pane");
+        let t = Theme::get(cx);
         let pane = if self.pane.as_ref() == GENERAL {
             self.general(&t, cx).into_any_element()
         } else {
@@ -580,10 +629,6 @@ impl Render for SettingsWindow {
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
             .flex()
-            .bg(c.surface)
-            .text_color(c.on_surface)
-            .t_body_md()
-            .child(sidebar)
             .child(
                 div()
                     .id("pane")

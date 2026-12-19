@@ -67,15 +67,14 @@ impl StatusItem {
         let target: Retained<StatusTarget> = unsafe { msg_send![super(target), init] };
         if let Some(button) = item.button(mtm) {
             BUTTON.with(|b| *b.borrow_mut() = objc2::rc::Weak::from_retained(&button));
-            if let (Some(n), Some(a)) = (
-                template_image(config.icon_svg),
-                template_image(config.active_icon_svg),
-            ) {
-                IMAGES.with(|i| *i.borrow_mut() = Some((n, a)));
-            }
-            match template_image(config.icon_svg) {
-                Some(img) => button.setImage(Some(&img)),
+            // Decode each SVG once; `set_active` swaps between the stored images.
+            let normal = template_image(config.icon_svg);
+            match &normal {
+                Some(img) => button.setImage(Some(img)),
                 None => button.setTitle(&NSString::from_str("K")),
+            }
+            if let (Some(n), Some(a)) = (normal, template_image(config.active_icon_svg)) {
+                IMAGES.with(|i| *i.borrow_mut() = Some((n, a)));
             }
             button.setToolTip(Some(&NSString::from_str(config.tooltip)));
             // SAFETY: target outlives the button (both owned by `StatusItem`).

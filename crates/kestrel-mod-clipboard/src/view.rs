@@ -2,7 +2,7 @@
 
 use crate::{
     ClipboardSettings, IgnoredApp, Storage, clear, clip_settings, is_paused, note_popover,
-    overview, quick, refresh_access, retry_storage, set_clip_settings, set_paused, shortcut_label,
+    overview, quick, retry_storage, set_clip_settings, set_paused, shortcut_label,
 };
 use gpui::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -222,7 +222,8 @@ fn open_pasteboard_privacy(_: &mut App) {
 }
 
 pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
-    refresh_access(cx);
+    // The pasteboard privacy setting is re-read when permissions are refreshed (settings
+    // window opened or focused), not per render.
     let t = Theme::get(cx);
     let c = t.colors;
     let s = clip_settings(cx);

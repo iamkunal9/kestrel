@@ -2671,6 +2671,7 @@ dependencies = [
  "kestrel-platform",
  "log",
  "raw-window-handle",
+ "serde",
 ]
 
 [[package]]

@@ -1,5 +1,9 @@
 //! ⌘⇧V quick-paste panel (design: `KestrelClipboardPopover`): search, filter chips,
 //! list + preview, keyboard-first. Created on open, destroyed on close (ADR-0012).
+//!
+//! Render cost does not grow with history (ADR-0048): the list is a virtualised
+//! `uniform_list` (only visible rows are built), rows are shared `Arc<Clip>`s memoised per
+//! (history generation, query, filter), and the preview text is built once per clip.
 
 use crate::{
     Clip, ClipId, Filter, Kind, TryGlobalMut, at, clip_settings, delete, icon_for, image_loader,
@@ -7,14 +11,15 @@ use crate::{
 };
 use gpui::{
     App, AppContext, Bounds, Context, FocusHandle, Focusable, Global, InteractiveElement,
-    IntoElement, KeyDownEvent, ObjectFit, ParentElement, Render, RenderImage, ScrollHandle,
-    StatefulInteractiveElement, Styled, StyledImage, Task, Window, WindowBackgroundAppearance,
-    WindowBounds, WindowHandle, WindowKind, WindowOptions, div, img, prelude::FluentBuilder, px,
-    size,
+    IntoElement, KeyDownEvent, ObjectFit, ParentElement, Render, RenderImage, ScrollStrategy,
+    SharedString, StatefulInteractiveElement, Styled, StyledImage, Task, UniformListScrollHandle,
+    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div,
+    img, prelude::FluentBuilder, px, size, uniform_list,
 };
 use kestrel_core::format::{clock_12h, relative_age};
+use kestrel_module_api::permissions::{granted, refresh_permissions};
 use kestrel_module_api::shell;
-use kestrel_platform::{Permission, PermissionState, permissions};
+use kestrel_platform::Permission;
 use kestrel_ui::components::{ButtonKind, Tone, badge, button, icon, keycap, muted};
 use kestrel_ui::theme::{HAIRLINE, radius, space};
 use kestrel_ui::{Theme, Typography};
@@ -87,6 +92,9 @@ pub fn open(cx: &mut App) {
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
+        // No 30 fps cap while inactive or in Low Power Mode (ADR-0049).
+        inactive_frame_interval: None,
+        low_power_frame_interval: None,
         ..Default::default()
     };
     let opening = cx.open_window(options, |window, cx| {
@@ -107,8 +115,28 @@ pub struct QuickPaste {
     query: String,
     filter: Filter,
     selected: usize,
-    scroll: ScrollHandle,
+    scroll: UniformListScrollHandle,
     preview: Preview,
+    rows: Rows,
+    /// Text pane content for the selected clip, built once per clip.
+    preview_text: Option<PreviewText>,
+}
+
+/// The filtered, searched rows and the key they were computed for.
+#[derive(Default)]
+struct Rows {
+    /// (history generation, query, filter).
+    key: Option<(u64, String, Filter)>,
+    clips: Vec<Arc<Clip>>,
+}
+
+/// A clip's text and meta line never change after it is recorded (pinning and bumping
+/// only touch `pinned` / `last_used`), so the clip id is the cache key.
+struct PreviewText {
+    id: ClipId,
+    meta: SharedString,
+    kind: &'static str,
+    body: SharedString,
 }
 
 /// The selected image clip's preview: a downscaled BGRA thumbnail decoded off the main
@@ -146,13 +174,17 @@ impl QuickPaste {
         .detach();
         cx.observe_window_appearance(window, |_, _, cx| Theme::refresh(cx))
             .detach();
+        // The auto-paste hint reads the cached Accessibility state; re-check it now.
+        refresh_permissions(cx);
         Self {
             focus,
             query: String::new(),
             filter: Filter::All,
             selected: 0,
-            scroll: ScrollHandle::new(),
+            scroll: UniformListScrollHandle::new(),
             preview: Preview::None,
+            rows: Rows::default(),
+            preview_text: None,
         }
     }
 
@@ -197,8 +229,18 @@ impl QuickPaste {
         self.preview = Preview::Loading(id, task);
     }
 
-    fn rows(&self, cx: &App) -> Vec<Clip> {
-        search(self.filter, &self.query, MAX_ROWS, cx)
+    /// Recompute the rows only when the history, query or filter changed.
+    fn refresh_rows(&mut self, cx: &App) {
+        let generation = crate::generation(cx);
+        let fresh = self
+            .rows
+            .key
+            .as_ref()
+            .is_some_and(|(g, q, f)| *g == generation && *q == self.query && *f == self.filter);
+        if !fresh {
+            self.rows.clips = search(self.filter, &self.query, MAX_ROWS, cx);
+            self.rows.key = Some((generation, self.query.clone(), self.filter));
+        }
     }
 
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -216,23 +258,25 @@ impl QuickPaste {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(clip) = self.rows(cx).into_iter().nth(index) else {
+        self.refresh_rows(cx);
+        let Some(id) = self.rows.clips.get(index).map(|c| c.id) else {
             return;
         };
         self.dismiss(window, cx);
-        paste(clip.id, plain.then_some(true), cx);
+        paste(id, plain.then_some(true), cx);
     }
 
     fn select(&mut self, index: usize) {
         self.selected = index;
-        self.scroll.scroll_to_item(index);
+        self.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
         let m = k.modifiers;
-        let count = self.rows(cx).len();
-        let current = self.rows(cx).into_iter().nth(self.selected).map(|c| c.id);
+        self.refresh_rows(cx);
+        let count = self.rows.clips.len();
+        let current = self.rows.clips.get(self.selected).map(|c| c.id);
         match k.key.as_str() {
             "escape" if !self.query.is_empty() => {
                 self.query.clear();
@@ -348,7 +392,7 @@ impl QuickPaste {
     fn filter_bar(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = t.colors;
         let target = match shell::previous_app(cx) {
-            _ if permissions::check(Permission::Accessibility) != PermissionState::Granted => {
+            _ if !granted(Permission::Accessibility, cx) => {
                 "Copy only · grant Accessibility to auto-paste".to_owned()
             }
             Some(app) => format!("Auto-paste to {}", app.name),
@@ -400,41 +444,70 @@ impl QuickPaste {
             )
     }
 
-    fn list(&self, t: &Theme, rows: &[Clip], cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn list(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let c = t.colors;
-        let now = SystemTime::now();
-        let frame = div()
-            .id("qp-list")
-            .w(px(LIST_WIDTH))
-            .flex_none()
-            .h_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
-            .border_r(HAIRLINE)
-            .border_color(c.outline_variant)
-            .p(space::SM)
-            .flex()
-            .flex_col()
-            .gap(space::XS);
-        if rows.is_empty() {
+        if self.rows.clips.is_empty() {
             let msg = if self.query.trim().is_empty() {
                 "Nothing copied yet"
             } else {
                 "No matching clips"
             };
-            return frame.child(div().p(space::MD).child(muted(t, msg)));
+            return div()
+                .w(px(LIST_WIDTH))
+                .flex_none()
+                .h_full()
+                .border_r(HAIRLINE)
+                .border_color(c.outline_variant)
+                .p(space::SM)
+                .child(div().p(space::MD).child(muted(t, msg)))
+                .into_any_element();
         }
-        frame.children(rows.iter().enumerate().map(|(i, clip)| {
-            let active = i == self.selected;
-            let meta = if clip.pinned {
-                format!("{} · Pinned", clip.app_name)
-            } else {
-                format!(
-                    "{} · {}",
-                    clip.app_name,
-                    ago(relative_age(at(clip.last_used), now))
-                )
-            };
+        // Only the visible rows are built (one measured row sets the height for all).
+        uniform_list(
+            "qp-list",
+            self.rows.clips.len(),
+            cx.processor(|this, range: std::ops::Range<usize>, _window, cx| {
+                let t = Theme::get(cx);
+                let now = SystemTime::now();
+                range
+                    .filter_map(|i| {
+                        let clip = this.rows.clips.get(i)?.clone();
+                        Some(this.row(&t, i, &clip, now, cx))
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .track_scroll(&self.scroll)
+        .w(px(LIST_WIDTH))
+        .flex_none()
+        .h_full()
+        .border_r(HAIRLINE)
+        .border_color(c.outline_variant)
+        .p(space::SM)
+        .into_any_element()
+    }
+
+    fn row(
+        &self,
+        t: &Theme,
+        i: usize,
+        clip: &Clip,
+        now: SystemTime,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let c = t.colors;
+        let active = i == self.selected;
+        let meta = if clip.pinned {
+            format!("{} · Pinned", clip.app_name)
+        } else {
+            format!(
+                "{} · {}",
+                clip.app_name,
+                ago(relative_age(at(clip.last_used), now))
+            )
+        };
+        // Spacing between rows lives inside the row: uniform_list items have no gap.
+        div().pb(space::XS).child(
             div()
                 .id(("qp-row", i))
                 .flex()
@@ -492,8 +565,37 @@ impl QuickPaste {
                         .t_mono_sm()
                         .text_color(c.on_surface_variant)
                         .child(format!("⌘{}", i + 1))
-                }))
-        }))
+                })),
+        )
+    }
+
+    /// The selected clip's preview text and meta line, rebuilt only for a new clip.
+    fn preview_text(&mut self, clip: &Clip) -> &PreviewText {
+        if self.preview_text.as_ref().is_none_or(|p| p.id != clip.id) {
+            let (h, m) = kestrel_platform::local_hour_minute(at(clip.created));
+            let meta = format!(
+                "{} · {} · {}",
+                clip.app_name,
+                size_label(clip),
+                clock_12h(h, m)
+            );
+            let body = if clip.kind == Kind::Image || clip.concealed {
+                SharedString::default()
+            } else {
+                clip.text
+                    .chars()
+                    .take(PREVIEW_CHARS)
+                    .collect::<String>()
+                    .into()
+            };
+            self.preview_text = Some(PreviewText {
+                id: clip.id,
+                meta: meta.into(),
+                kind: kind_label(clip),
+                body,
+            });
+        }
+        self.preview_text.as_ref().expect("just filled")
     }
 
     fn preview(
@@ -514,13 +616,8 @@ impl QuickPaste {
         let Some(clip) = clip else {
             return pane.child(muted(t, "Copy something and it shows up here."));
         };
-        let (h, m) = kestrel_platform::local_hour_minute(at(clip.created));
-        let meta = format!(
-            "{} · {} · {}",
-            clip.app_name,
-            size_label(clip),
-            clock_12h(h, m)
-        );
+        let text = self.preview_text(clip);
+        let (meta, kind, preview_body) = (text.meta.clone(), text.kind, text.body.clone());
 
         let body = div()
             .flex_1()
@@ -549,13 +646,12 @@ impl QuickPaste {
                 "Concealed (from a password manager) · expires within 60 s",
             ))
         } else {
-            let text: String = clip.text.chars().take(PREVIEW_CHARS).collect();
             body.child(
                 div()
                     .t_mono_sm()
                     .text_color(c.on_surface)
                     .whitespace_normal()
-                    .child(text),
+                    .child(preview_body),
             )
         };
 
@@ -571,7 +667,7 @@ impl QuickPaste {
                 .items_center()
                 .justify_between()
                 .gap(space::SM)
-                .child(badge(t, kind_label(clip), Tone::Neutral))
+                .child(badge(t, kind, Tone::Neutral))
                 .child(
                     div()
                         .t_mono_sm()
@@ -682,19 +778,21 @@ impl Focusable for QuickPaste {
 
 impl Render for QuickPaste {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _timer = kestrel_ui::RenderTimer::start("quick-paste");
         let t = Theme::get(cx);
         let c = t.colors;
-        let rows = self.rows(cx);
-        self.selected = self.selected.min(rows.len().saturating_sub(1));
+        self.refresh_rows(cx);
+        self.selected = self.selected.min(self.rows.clips.len().saturating_sub(1));
+        let selected = self.rows.clips.get(self.selected).cloned();
         let total = overview(cx).count;
         let header = self.header(&t, total, window, cx);
         let filters = self.filter_bar(&t, cx);
-        let list = self.list(&t, &rows, cx);
-        match rows.get(self.selected) {
+        let list = self.list(&t, cx);
+        match &selected {
             Some(clip) if clip.kind == Kind::Image => self.load_preview(clip.id, window, cx),
             _ => self.release_preview(window),
         }
-        let preview = self.preview(&t, rows.get(self.selected), cx);
+        let preview = self.preview(&t, selected.as_deref(), cx);
         let footer = self.footer(&t, cx);
         div()
             .id("quick-paste")

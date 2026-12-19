@@ -12,6 +12,7 @@ kestrel-core.workspace = true
 log.workspace = true
 kestrel-platform.workspace = true
 raw-window-handle.workspace = true
+serde.workspace = true
 
 [lints]
 workspace = true

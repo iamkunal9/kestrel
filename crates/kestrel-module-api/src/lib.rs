@@ -9,7 +9,9 @@ pub mod permissions;
 mod settings;
 pub mod shell;
 
-pub use settings::{AppSettings, flush_settings, settings, settings_ref, update_settings};
+pub use settings::{
+    AppSettings, flush_settings, module_settings, settings, settings_ref, update_settings,
+};
 
 use gpui::{AnyElement, App, Global, SharedString, Window};
 use kestrel_core::FeedItem;
@@ -182,10 +184,10 @@ impl ModuleRegistry {
 
     /// Registered modules the user has not disabled.
     pub fn enabled(cx: &App) -> Vec<Rc<dyn Module>> {
-        let s = settings(cx);
+        let enabled = |id: &str| settings_ref(cx).is_none_or(|s| s.is_enabled(id));
         Self::all(cx)
             .into_iter()
-            .filter(|m| s.is_enabled(m.id()))
+            .filter(|m| enabled(m.id()))
             .collect()
     }
 
