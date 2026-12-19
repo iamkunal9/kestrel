@@ -1221,6 +1221,7 @@ fn ensure_download_ticker(cx: &mut App) {
 /// levels;
 /// `KESTREL_OPEN=voice-file:/path.wav` runs a 16-bit PCM WAV through the real pipeline
 /// (resampler → gate → engine) and logs transcript and latency without pasting.
+#[cfg(any(debug_assertions, test, feature = "dev-hooks"))]
 pub fn dev_hook(cx: &mut App) {
     let Ok(what) = std::env::var("KESTREL_OPEN") else {
         return;
@@ -1253,6 +1254,7 @@ pub fn dev_hook(cx: &mut App) {
 }
 
 /// Minimal RIFF reader for the dev hook: 16-bit PCM only.
+#[cfg(any(debug_assertions, test, feature = "dev-hooks"))]
 fn read_wav(b: &[u8]) -> Option<(Vec<f32>, AudioFormat)> {
     let mut i = 12;
     let mut fmt = None;

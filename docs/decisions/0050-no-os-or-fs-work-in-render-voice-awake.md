@@ -1,6 +1,6 @@
 # 0050. Voice and Keep Awake: no OS or file-system work in `render`, async fn-tap start, HUD paced by the display link, ephemeral model downloads
 
-- **Status:** Accepted
+- **Status:** Accepted (HUD pacing changed by 0058)
 - **Date:** 2026-12-19
 - **Amends:** 0041 (fn tap), 0042 (streaming downloads)
 

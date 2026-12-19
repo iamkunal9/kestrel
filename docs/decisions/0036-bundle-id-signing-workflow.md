@@ -1,6 +1,6 @@
 # 0036. Bundle id `dev.kestrel.Kestrel`, signing-identity fallback chain, committed app icon
 
-- **Status:** Accepted
+- **Status:** Accepted (signing step superseded by 0063)
 - **Date:** 2026-12-19
 
 ## Context

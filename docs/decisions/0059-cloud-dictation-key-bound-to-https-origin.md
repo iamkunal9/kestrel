@@ -1,6 +1,6 @@
 # 0059. Cloud dictation: HTTPS-only base URL, API key bound to its origin, ephemeral session
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
 - **Amends:** 0032 (cloud provider)
 

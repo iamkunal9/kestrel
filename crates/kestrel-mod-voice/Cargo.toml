@@ -7,6 +7,8 @@ license.workspace = true
 publish.workspace = true
 
 [features]
+# KESTREL_OPEN voice-* test hooks; off in release bundles (ADR-0061).
+dev-hooks = []
 # Local whisper.cpp engine (+~1.7 MB binary, 130–200 MB RAM while a model is loaded).
 whisper = ["dep:whisper-rs"]
 

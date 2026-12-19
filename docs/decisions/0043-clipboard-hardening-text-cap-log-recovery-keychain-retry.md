@@ -1,6 +1,6 @@
 # 0043. Clipboard hardening: 8 MB text cap, log resync with backups, Keychain retry, event-driven watcher
 
-- **Status:** Accepted
+- **Status:** Accepted (key-mismatch handling superseded by 0056)
 - **Date:** 2026-12-19
 
 ## Context

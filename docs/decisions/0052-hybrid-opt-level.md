@@ -1,6 +1,6 @@
 # 0052. Hybrid optimisation: opt-level 3 for hot crates, "z" for the rest
 
-- **Status:** Accepted
+- **Status:** Accepted (crate list narrowed by 0060)
 - **Date:** 2026-12-19
 - **Amends:** 0014 (release profile)
 

@@ -64,6 +64,7 @@ impl Module for VoiceModule {
 
     fn activate(&self, cx: &mut App) {
         dictation::activate(cx);
+        #[cfg(any(debug_assertions, feature = "dev-hooks"))]
         dictation::dev_hook(cx);
     }
 

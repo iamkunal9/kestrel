@@ -35,26 +35,34 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0032](0032-voice-engine-defaults-cloud-provider.md) | Voice engine defaults, cloud provider, and how the speech shim is built | Accepted | 2026-12-19 |
 | [0033](0033-globe-key-onboarding.md) | Globe (fn) key onboarding: one-click "Do Nothing" with an on-disk backup | Accepted | 2026-12-19 |
 | [0034](0034-dictation-interaction-defaults.md) | Dictation interaction defaults: tap threshold, toggle shortcut, no pre-roll, RAM-only history | Accepted | 2026-12-19 |
-| [0036](0036-bundle-id-signing-workflow.md) | Bundle id `dev.kestrel.Kestrel`, signing-identity fallback chain, committed app icon | Accepted | 2026-12-19 |
+| [0036](0036-bundle-id-signing-workflow.md) | Bundle id `dev.kestrel.Kestrel`, signing-identity fallback chain, committed app icon | Accepted (signing step superseded by 0063) | 2026-12-19 |
 | [0037](0037-launch-at-login-smappservice.md) | Launch at login via `objc2-service-management` (`SMAppService.mainAppService`) | Accepted | 2026-12-19 |
 | [0038](0038-keep-awake-trigger-sources.md) | Keep Awake triggers: crossing-only battery guard, NSWorkspace + armed-only process scan, stat-poll download watch | Accepted | 2026-12-19 |
 | [0039](0039-first-run-onboarding.md) | First-run welcome window and the `onboarded` settings flag | Accepted | 2026-12-19 |
 | [0040](0040-notch-hud-hardware-silhouette.md) | Notch HUD drawn as the camera housing "growing", no Esc keycap | Accepted (height and balance amended by 0053) | 2026-12-19 |
 | [0041](0041-fn-tap-listen-only-own-thread.md) | Hold-fn tap: listen-only on its own thread, Input Monitoring first, watchdog | Accepted | 2026-12-19 |
 | [0042](0042-voice-failure-recovery-retry-streaming-downloads.md) | Voice failure recovery: keep a failed clip 60 s for Retry; streamed, resumable model downloads | Accepted | 2026-12-19 |
-| [0043](0043-clipboard-hardening-text-cap-log-recovery-keychain-retry.md) | Clipboard hardening: 8 MB text cap, log resync with backups, Keychain retry, event-driven watcher | Accepted | 2026-12-19 |
+| [0043](0043-clipboard-hardening-text-cap-log-recovery-keychain-retry.md) | Clipboard hardening: 8 MB text cap, log resync with backups, Keychain retry, event-driven watcher | Accepted (key-mismatch handling superseded by 0056) | 2026-12-19 |
 | [0044](0044-capture-save-fallback-shared-base-buffer-ocr-process-group.md) | Capture robustness: capture timeout, atomic saves with Desktop fallback, one shared base buffer, OCR helper process group | Accepted | 2026-12-19 |
 | [0045](0045-malloc-space-efficient-single-instance-logs.md) | Runtime hygiene: `MallocSpaceEfficient`, one instance per user, file log + crash record | Accepted | 2026-12-19 |
 | [0046](0046-macos-native-palette-system-accent.md) | macOS-native neutral palette that follows the system accent colour | Accepted (accent made opt-in by 0047) | 2026-12-19 |
 | [0047](0047-graphite-default-accent-opt-in.md) | Neutral graphite by default; system accent colour is opt-in | Accepted | 2026-12-19 |
 | [0048](0048-render-path-memoisation-virtualised-quick-paste.md) | Render paths read caches: virtualised quick paste, shared clips, cached settings, isolated telemetry | Accepted | 2026-12-19 |
 | [0049](0049-no-frame-rate-cap-on-interactive-windows.md) | No 30 fps cap on interactive windows | Accepted | 2026-12-19 |
-| [0050](0050-no-os-or-fs-work-in-render-voice-awake.md) | Voice and Keep Awake: no OS or file-system work in `render`, async fn-tap start, HUD paced by the display link, ephemeral model downloads | Accepted | 2026-12-19 |
+| [0050](0050-no-os-or-fs-work-in-render-voice-awake.md) | Voice and Keep Awake: no OS or file-system work in `render`, async fn-tap start, HUD paced by the display link, ephemeral model downloads | Accepted (HUD pacing changed by 0058) | 2026-12-19 |
 | [0051](0051-frame-rate-caps-for-capture-and-hud-windows.md) | No 30 fps caps on the capture overlay, annotator, pins and voice HUD | Accepted | 2026-12-19 |
-| [0052](0052-hybrid-opt-level.md) | Hybrid optimisation: opt-level 3 for hot crates, "z" for the rest | Accepted | 2026-12-19 |
+| [0052](0052-hybrid-opt-level.md) | Hybrid optimisation: opt-level 3 for hot crates, "z" for the rest | Accepted (crate list narrowed by 0060) | 2026-12-19 |
 | [0053](0053-notch-hud-taller-balanced.md) | Notch HUD: band drops below the notch; balanced wings | Accepted | 2026-12-20 |
 | [0054](0054-stay-on-gpui-0-3-0-after-evaluating-main.md) | Stay on GPUI 0.3.0 after evaluating `main`; compare frame cost in instructions, not CPU % | Proposed | 2026-12-20 |
 | [0055](0055-menu-bar-context-menu-quit-launch-at-login.md) | Menu-bar context menu, visible Quit, launch at login chosen during onboarding | Accepted | 2026-12-20 |
+| [0056](0056-clipboard-keyed-blob-names-and-storage-safety.md) | Clipboard storage: keyed blob names, no writes to an unreadable log, serialised clears, quit flush | Accepted | 2026-12-20 |
+| [0057](0057-verified-paste-layout-v-key-event-driven-clipboard-watch.md) | Verified synthetic paste, layout-aware ⌘V key code, event-driven clipboard checks | Accepted | 2026-12-20 |
+| [0058](0058-fn-tap-ownership-revocation-and-hud-timer-pacing.md) | Voice: fn tap owns its port, stops on a revoked grant; HUD redraws from a timer | Accepted | 2026-12-20 |
+| [0059](0059-cloud-dictation-key-bound-to-https-origin.md) | Cloud dictation: HTTPS-only base URL, API key bound to its origin, ephemeral session | Accepted | 2026-12-20 |
+| [0060](0060-opt-level-3-only-for-gpui.md) | opt-level 3 only for GPUI's hot crates; Kestrel's own crates back to "z" | Accepted | 2026-12-20 |
+| [0061](0061-release-hardening-dev-hooks-logs-licence-gate.md) | Release hardening: dev hooks behind a feature, private redacted logs, CI licence gate | Accepted | 2026-12-20 |
+| [0062](0062-mit-licence-third-party-notices.md) | MIT licence for Kestrel; generated third-party notices shipped in the app | Accepted | 2026-12-20 |
+| [0063](0063-dev-cert-minimal-keychain-access.md) | dev-cert.sh grants codesign access to its own key only; no partition-list changes | Accepted | 2026-12-20 |
 
 ## Known decisions without an ADR yet
 - Closed-lid keep-awake (needs a privileged helper: `SMAppService.daemon` or sudoers rule for `pmset -a disablesleep`, plus a crash-safe watchdog) — out of v1 per ADR-0017.

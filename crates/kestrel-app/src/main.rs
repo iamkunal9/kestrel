@@ -135,7 +135,9 @@ fn main() {
             .detach();
             cx.on_app_quit(|cx| {
                 kestrel_module_api::flush_settings(cx);
-                async {}
+                // Wait (bounded by GPUI's shutdown timeout) for modules' pending writes,
+                // e.g. clipboard history still queued for the encrypted log (ADR-0056).
+                kestrel_module_api::shell::flush_for_quit(cx)
             })
             .detach();
             cx.spawn(async move |cx| {

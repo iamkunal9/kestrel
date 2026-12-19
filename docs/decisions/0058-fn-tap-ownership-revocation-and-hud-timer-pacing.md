@@ -1,6 +1,6 @@
 # 0058. Voice: fn tap owns its port, stops on a revoked grant; HUD redraws from a timer
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-20
 - **Amends:** 0041 (fn tap), 0050 (item 4, HUD pacing)
 
