@@ -21,6 +21,8 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn CGPreflightScreenCaptureAccess() -> bool;
     fn CGRequestScreenCaptureAccess() -> bool;
+    fn CGPreflightListenEventAccess() -> bool;
+    fn CGRequestListenEventAccess() -> bool;
 }
 
 #[link(name = "AVFoundation", kind = "framework")]
@@ -50,6 +52,8 @@ pub fn check(p: Permission) -> PermissionState {
             3 => PermissionState::Granted,
             _ => PermissionState::Denied,
         },
+        // SAFETY: no arguments.
+        Permission::InputMonitoring => state(unsafe { CGPreflightListenEventAccess() }),
     }
 }
 
@@ -76,6 +80,10 @@ pub fn request(p: Permission) {
             // SAFETY: no arguments; prompts once.
             unsafe { CGRequestScreenCaptureAccess() };
         }
+        Permission::InputMonitoring => {
+            // SAFETY: no arguments; prompts once, then only registers the app in the list.
+            unsafe { CGRequestListenEventAccess() };
+        }
         Permission::Microphone => {
             let Some(cls) = AnyClass::get(c"AVCaptureDevice") else {
                 return;
@@ -95,6 +103,7 @@ pub fn open_settings(p: Permission) {
         Permission::Accessibility => "Privacy_Accessibility",
         Permission::ScreenRecording => "Privacy_ScreenCapture",
         Permission::Microphone => "Privacy_Microphone",
+        Permission::InputMonitoring => "Privacy_ListenEvent",
     };
     let modern =
         format!("x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?{anchor}");

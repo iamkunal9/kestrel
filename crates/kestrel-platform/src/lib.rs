@@ -220,13 +220,24 @@ pub enum FnKeyEvent {
     Chord,
 }
 
-/// Watches the fn/Globe key while alive. Needs Accessibility.
-pub struct FnKeyMonitor(#[allow(dead_code)] imp::fn_tap::FnTap);
+/// Watches the fn/Globe key while alive, on its own thread (ADR-0041). Needs Input
+/// Monitoring (listen-only tap) or, as a fallback, Accessibility (pass-through active tap).
+pub struct FnKeyMonitor(imp::fn_tap::FnTap);
 
 impl FnKeyMonitor {
     pub fn start(events: async_channel::Sender<FnKeyEvent>) -> Result<Self, PlatformError> {
         imp::fn_tap::FnTap::start(events).map(Self)
     }
+    /// True when running as the preferred listen-only tap.
+    pub fn listen_only(&self) -> bool {
+        self.0.listen_only()
+    }
+}
+
+/// Whether fn/Globe is held right now (no permission needed). Lets callers recover from
+/// a release the tap never saw (tap disabled, Secure Event Input).
+pub fn fn_key_held() -> bool {
+    imp::fn_tap::fn_held()
 }
 
 // ---------------------------------------------------------------- pasteboard + apps
@@ -273,6 +284,8 @@ pub enum Permission {
     Accessibility,
     ScreenRecording,
     Microphone,
+    /// Listen-only event taps (hold-fn; ADR-0041).
+    InputMonitoring,
 }
 
 impl Permission {
@@ -281,6 +294,7 @@ impl Permission {
             Permission::Accessibility => "Accessibility",
             Permission::ScreenRecording => "Screen Recording",
             Permission::Microphone => "Microphone",
+            Permission::InputMonitoring => "Input Monitoring",
         }
     }
 }
@@ -412,6 +426,19 @@ pub mod voice {
         imp::voice::http_send(req, progress, cancel)
     }
 
+    /// Streaming HTTP(S) request for large downloads (ADR-0042): `on_data(status, bytes)`
+    /// gets the body piece by piece as it arrives; return false to stop early. There is no
+    /// total deadline, only `idle` (no bytes for that long fails). Returns the status.
+    /// Call from a background thread.
+    pub fn http_stream(
+        req: &HttpRequest,
+        idle: Duration,
+        cancel: Option<&AtomicBool>,
+        on_data: &mut dyn FnMut(u16, &[u8]) -> bool,
+    ) -> Result<u16, PlatformError> {
+        imp::voice::http_stream(req, idle, cancel, on_data)
+    }
+
     pub fn sha256(data: &[u8]) -> [u8; 32] {
         imp::voice::sha256(data)
     }
@@ -440,6 +467,12 @@ pub mod voice {
     /// immediately; false means it takes effect after logging out and in.
     pub fn set_fn_usage(value: Option<i64>) -> bool {
         imp::voice::write_fn_usage(value) && imp::voice::apply_fn_usage(value.unwrap_or(2))
+    }
+
+    /// Make a click-through overlay window (`configure_overlay` with `OverlayLevel::Hud`)
+    /// accept clicks, for a HUD that shows an action. `ns_view` as in `configure_overlay`.
+    pub fn set_overlay_clickable(ns_view: *mut std::ffi::c_void, clickable: bool) {
+        imp::voice::set_overlay_clickable(ns_view, clickable)
     }
 
     /// Display (id as in `DisplayGeometry::id`) holding the frontmost app's window.

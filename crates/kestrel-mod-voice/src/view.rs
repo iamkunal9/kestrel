@@ -16,7 +16,7 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 use kestrel_module_api::shell;
-use kestrel_platform::{Permission, PermissionState, permissions, voice};
+use kestrel_platform::{Permission, permissions, voice};
 use kestrel_ui::components::{
     ButtonKind, Tone, badge, button, card, checkbox, choice_card, icon_tile, keycap, list_group,
     list_row, muted, pane_header, section_title,
@@ -157,10 +157,7 @@ fn fields(
                 if text.is_empty() {
                     return;
                 }
-                match voice::secret_set(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, text) {
-                    Ok(()) => note("API key saved to the Keychain", cx),
-                    Err(e) => note(e.to_string(), cx),
-                }
+                save_key(text.to_owned(), cx);
                 if let Some(f) = cx.try_global::<Fields>().map(|f| f.key.clone()) {
                     f.update(cx, |f, cx| f.set_text("", cx));
                 }
@@ -174,6 +171,46 @@ fn fields(
     });
     (base, model, key)
 }
+
+/// Keychain writes can block on a system prompt: run them off the main thread, then
+/// re-read whether a key exists (H6).
+fn save_key(text: String, cx: &mut App) {
+    keychain_op(
+        move || voice::secret_set(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, &text),
+        "API key saved to the Keychain",
+        cx,
+    );
+}
+
+fn delete_key(cx: &mut App) {
+    keychain_op(
+        || voice::secret_delete(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT),
+        "API key removed from the Keychain",
+        cx,
+    );
+}
+
+fn keychain_op(
+    op: impl FnOnce() -> Result<(), kestrel_platform::PlatformError> + Send + 'static,
+    done: &'static str,
+    cx: &mut App,
+) {
+    cx.spawn(async move |cx| {
+        let result = cx.background_spawn(async move { op() }).await;
+        cx.update(|cx| {
+            match result {
+                Ok(()) => note(done, cx),
+                Err(e) => note(e.to_string(), cx),
+            }
+            dictation::refresh_key(cx);
+        });
+    })
+    .detach();
+}
+
+/// The settings window the pane last rendered in: a new window re-reads the Keychain.
+struct PaneWindow(WindowId);
+impl Global for PaneWindow {}
 
 fn engine_card(
     t: &Theme,
@@ -360,21 +397,32 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
     let t = Theme::get(cx);
     let c = t.colors;
     let s = voice_settings(cx);
-    let apple = voice::speech_engine();
-    let ax = permissions::check(Permission::Accessibility) == PermissionState::Granted;
+    let window_id = window.window_handle().window_id();
+    if cx
+        .try_global::<PaneWindow>()
+        .is_none_or(|w| w.0 != window_id)
+    {
+        cx.set_global(PaneWindow(window_id));
+        dictation::refresh_key(cx);
+        dictation::refresh_speech(cx);
+    }
+    // `None` while the background check runs: show the card as available meanwhile.
+    let apple = dictation::speech_engine(cx);
+    let fn_ok = dictation::fn_permission_granted();
     let pane_note = cx.try_global::<PaneNote>().and_then(|n| n.0.clone());
     let last_error = cx
         .try_global::<dictation::Voice>()
         .and_then(|v| v.last_error.clone());
 
     let apple_body = match apple {
-        voice::SpeechEngine::Transcriber => {
+        None => "Apple's on-device recognizer. Checking this Mac…",
+        Some(voice::SpeechEngine::Transcriber) => {
             "Apple SpeechTranscriber in a system service: no download, no model RAM in Kestrel."
         }
-        voice::SpeechEngine::Legacy => {
+        Some(voice::SpeechEngine::Legacy) => {
             "On-device SFSpeechRecognizer (macOS 26 adds the newer, more accurate model)."
         }
-        voice::SpeechEngine::Unavailable => {
+        Some(voice::SpeechEngine::Unavailable) => {
             "On-device speech recognition is unavailable on this Mac."
         }
     };
@@ -388,7 +436,7 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
             "Apple On-Device",
             "Default · Private",
             apple_body,
-            apple != voice::SpeechEngine::Unavailable,
+            apple != Some(voice::SpeechEngine::Unavailable),
         ))
         .child(engine_card(
             &t,
@@ -415,7 +463,7 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
 
     let cloud = (s.engine == EngineKind::Cloud).then(|| {
         let (base, model, key) = fields(window, cx);
-        let has_key = voice::secret_get(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT).is_some();
+        let has_key = dictation::has_key(cx);
         div()
             .flex()
             .flex_col()
@@ -425,7 +473,7 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                 list_group(&t)
                     .child(field_row(&t, true, "Base URL", base))
                     .child(field_row(&t, false, "Model", model))
-                    .child(field_row(&t, false, "API key", key).child(if has_key {
+                    .child(field_row(&t, false, "API key", key).child(if has_key == Some(true) {
                         div()
                             .flex()
                             .items_center()
@@ -433,12 +481,11 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                             .child(badge(&t, "In Keychain", Tone::Neutral))
                             .child(
                                 button(&t, "voice-key-remove", "Remove", ButtonKind::Secondary)
-                                    .on_click(|_, _, cx| {
-                                        let _ = voice::secret_delete(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT);
-                                        note("API key removed from the Keychain", cx);
-                                    }),
+                                    .on_click(|_, _, cx| delete_key(cx)),
                             )
                             .into_any_element()
+                    } else if has_key.is_none() {
+                        badge(&t, "Checking…", Tone::Neutral).into_any_element()
                     } else {
                         badge(&t, "No key", Tone::Neutral).into_any_element()
                     })),
@@ -537,7 +584,7 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
             "Hold fn to dictate, release to paste at the cursor. Audio stays in RAM.",
             Some(keycap(&t, "Hold fn").into_any_element()),
         ))
-        .when(s.hold_fn && !ax, |d| {
+        .when(s.hold_fn && !fn_ok, |d| {
             d.child(
                 list_group(&t).child(
                     list_row(&t, true)
@@ -547,13 +594,13 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                                 .flex_col()
                                 .flex_1()
                                 .w(px(0.)) // wrap instead of widening the pane
-                                .child(div().t_body_md().text_color(c.on_surface).child("Hold fn needs Accessibility"))
-                                .child(muted(&t, "Kestrel watches only the fn key and pastes with ⌘V.")),
+                                .child(div().t_body_md().text_color(c.on_surface).child("Hold fn needs Input Monitoring"))
+                                .child(muted(&t, "Kestrel only listens for the fn key and never changes your typing.")),
                         )
                         .child(
-                            button(&t, "voice-ax", "Grant…", ButtonKind::Primary).on_click(|_, _, _| {
-                                permissions::request(Permission::Accessibility);
-                                permissions::open_settings(Permission::Accessibility);
+                            button(&t, "voice-im", "Grant…", ButtonKind::Primary).on_click(|_, _, _| {
+                                permissions::request(Permission::InputMonitoring);
+                                permissions::open_settings(Permission::InputMonitoring);
                             }),
                         ),
                 ),
@@ -615,7 +662,24 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
         )
         .children(pane_note.map(|n| para(muted(&t, n))))
         .children(last_error.map(|e| {
-            para(div().t_body_sm().text_color(c.error).child(format!("Last dictation failed: {e}")))
+            div()
+                .flex()
+                .items_center()
+                .gap(space::SM)
+                .child(
+                    div()
+                        .flex_1()
+                        .w(px(0.)) // wrap instead of widening the pane
+                        .t_body_sm()
+                        .text_color(c.error)
+                        .child(format!("Last dictation failed: {e}")),
+                )
+                .when(dictation::can_retry(cx), |d| {
+                    d.child(
+                        button(&t, "voice-retry", "Retry", ButtonKind::Secondary)
+                            .on_click(|_, _, cx| dictation::retry(cx)),
+                    )
+                })
         }))
         .into_any_element()
 }

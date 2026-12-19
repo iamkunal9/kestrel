@@ -68,3 +68,12 @@ pub fn apply_fn_usage(_: i64) -> bool {
 pub fn focused_display() -> Option<u32> {
     None
 }
+pub fn http_stream(
+    _: &HttpRequest,
+    _: Duration,
+    _: Option<&AtomicBool>,
+    _: &mut dyn FnMut(u16, &[u8]) -> bool,
+) -> Result<u16, PlatformError> {
+    unsupported()
+}
+pub fn set_overlay_clickable(_: *mut std::ffi::c_void, _: bool) {}

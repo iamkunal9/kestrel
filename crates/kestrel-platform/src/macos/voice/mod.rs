@@ -8,14 +8,16 @@ mod http;
 mod keychain;
 mod sha256;
 mod speech;
+mod window;
 
 pub use capture::AudioInput;
 pub use focus::focused_display;
 pub use globe::{apply_fn_usage, read_fn_usage, write_fn_usage};
-pub use http::send as http_send;
+pub use http::{send as http_send, stream as http_stream};
 pub use keychain::{secret_delete, secret_get, secret_set};
 pub use sha256::{sha256, sha256_file};
 pub use speech::{SpeechSession, speech_engine};
+pub use window::set_overlay_clickable;
 
 #[cfg(test)]
 mod tests {
@@ -56,6 +58,43 @@ mod tests {
         assert_eq!(secret_get(&service, "k").as_deref(), Some("two"));
         secret_delete(&service, "k").unwrap();
         assert_eq!(secret_get(&service, "k"), None);
+    }
+
+    /// Needs network; run manually with `--ignored`.
+    #[test]
+    #[ignore]
+    fn http_stream_delivers_pieces() {
+        let req = HttpRequest {
+            method: "GET",
+            url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny.en-q5_1.bin".into(),
+            headers: vec![("Range".into(), "bytes=0-299999".into())],
+            body: Vec::new(),
+            timeout: std::time::Duration::from_secs(30),
+        };
+        let (mut total, mut pieces) = (0, 0);
+        let status = http_stream(
+            &req,
+            std::time::Duration::from_secs(30),
+            None,
+            &mut |s, b| {
+                assert_eq!(s, 206);
+                total += b.len();
+                pieces += 1;
+                true
+            },
+        )
+        .unwrap();
+        assert_eq!((status, total), (206, 300_000));
+        eprintln!("{pieces} pieces");
+        // Stopping early cancels the transfer and still reports the status.
+        let status = http_stream(
+            &req,
+            std::time::Duration::from_secs(30),
+            None,
+            &mut |_, _| false,
+        )
+        .unwrap();
+        assert_eq!(status, 206);
     }
 
     /// Needs network; run manually with `--ignored`.

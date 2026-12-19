@@ -204,7 +204,10 @@ private final class LegacySession: SpeechSession, @unchecked Sendable {
 
     func finish(timeout: DispatchTime) -> (Int32, String) {
         request.endAudio()
-        return box.wait(timeout)
+        let r = box.wait(timeout)
+        // Like ModernSession: do not leave the recognizer running after we gave up.
+        if r.0 == 2 { task?.cancel() }
+        return r
     }
 
     func cancel() {
