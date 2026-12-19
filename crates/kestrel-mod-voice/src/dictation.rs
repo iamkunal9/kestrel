@@ -1,94 +1,187 @@
 //! Dictation state machine: fn/hotkey → capture → engine → paste (ADR-0016, ADR-0021,
-//! ADR-0032).
+//! ADR-0032, ADR-0041, ADR-0042).
 //!
-//! Idle costs nothing: no stream, no timers; the fn event tap only wakes on modifier
-//! changes. The mic stream exists only while Listening. Audio lives in RAM and is dropped
-//! right after transcription; the last 50 transcripts are kept in memory only.
+//! Idle costs nothing: no stream, no timers; the fn event tap (own thread) only wakes on
+//! modifier changes. The mic stream exists only while Listening and is opened and closed
+//! off the main thread. Audio lives in RAM and is dropped right after a successful
+//! transcription; after a failure the clip is kept for up to `RETRY_FOR` so the user can
+//! retry. The last 50 transcripts are kept in memory only.
 
 use crate::dsp::{self, LevelMeter, Resampler};
-use crate::engine::{EngineConfig, EngineResult, Session, clean};
+use crate::engine::{
+    EngineConfig, EngineResult, KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE, Session, clean,
+};
 use crate::hud::{self, BARS};
 use crate::models::{self, Download, ModelSpec};
 use crate::press::{Press, Release};
 use crate::settings::{EngineKind, voice_settings};
 use gpui::{AnyWindowHandle, App, AppContext, Global, SharedString, Task};
 use kestrel_module_api::shell::{self, PasteMode};
-use kestrel_platform::voice::{AudioFormat, AudioInput};
-use kestrel_platform::{FnKeyEvent, FnKeyMonitor, Permission, PermissionState, permissions};
+use kestrel_platform::voice::{self as pvoice, AudioFormat, AudioInput, SpeechEngine};
+use kestrel_platform::{
+    FnKeyEvent, FnKeyMonitor, Permission, PermissionState, PlatformError, permissions,
+};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 const HISTORY: usize = 50;
-/// Longest clip kept (5 min ≈ 19 MB of f32); later audio is ignored.
+/// Hard stop for any dictation, whatever the trigger (a missed fn-up must not leave the
+/// mic open; ADR-0041).
+const MAX_LISTEN: Duration = Duration::from_secs(300);
+/// Longest clip kept (5 min ≈ 19 MB of f32).
 const MAX_SAMPLES: usize = dsp::RATE as usize * 300;
+/// Room for the last audio buffer that crosses `MAX_SAMPLES` (callbacks are ~10 ms).
+const SLACK: usize = dsp::RATE as usize;
+/// While a hold-fn dictation runs, re-check the real fn state this often.
+const FN_POLL: Duration = Duration::from_secs(1);
 const NOTICE_FOR: Duration = Duration::from_millis(1800);
+/// An error notice with a Retry button stays up a little longer.
+const RETRY_NOTICE_FOR: Duration = Duration::from_secs(6);
+/// A failed clip is kept in RAM this long for Retry (ADR-0042).
+const RETRY_FOR: Duration = Duration::from_secs(60);
 /// whisper model is dropped this long after its last use.
 const WHISPER_IDLE: Duration = Duration::from_secs(60);
 
 // ------------------------------------------------------------------ recorder
 
 /// Shared between the audio thread (push) and the UI (levels) for one dictation.
-#[derive(Default)]
-pub struct Recorder(Mutex<RecInner>);
+///
+/// Real-time rules (M12): the PCM buffer is reserved for the longest clip up front, so
+/// the callback never reallocates (19 MB of untouched virtual memory costs nothing); the
+/// callback only `try_lock`s and skips a buffer rather than wait; levels are atomics the
+/// HUD reads without locking.
+pub struct Recorder {
+    inner: Mutex<RecInner>,
+    levels: [AtomicU32; BARS],
+    got_audio: AtomicBool,
+}
 
-#[derive(Default)]
 struct RecInner {
     rate: u32,
     resampler: Option<Resampler>,
     mono: Vec<f32>,
     pcm: Vec<f32>,
     meter: LevelMeter,
-    levels: [f32; BARS],
-    got_audio: bool,
+    /// Set once the PCM was taken: late callbacks are ignored (and never allocate).
+    closed: bool,
+}
+
+impl Default for Recorder {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Recorder {
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(RecInner {
+                rate: 0,
+                resampler: None,
+                mono: Vec::with_capacity(16 * 1024),
+                pcm: Vec::with_capacity(MAX_SAMPLES + SLACK),
+                meter: LevelMeter::default(),
+                closed: false,
+            }),
+            levels: Default::default(),
+            got_audio: AtomicBool::new(false),
+        }
+    }
+
     /// Audio-thread entry: downmix, resample to 16 kHz, update the level bars.
     pub fn push(&self, data: &[f32], fmt: AudioFormat) {
-        let Ok(mut g) = self.0.lock() else { return };
+        self.got_audio.store(true, Ordering::Relaxed);
+        // Never block the audio thread: the only other locker is `take_pcm`.
+        let Ok(mut g) = self.inner.try_lock() else {
+            return;
+        };
         let RecInner {
             rate,
             resampler,
             mono,
             pcm,
             meter,
-            levels,
-            got_audio,
+            closed,
         } = &mut *g;
+        if *closed || pcm.len() >= MAX_SAMPLES {
+            return;
+        }
         if resampler.is_none() || *rate != fmt.sample_rate {
             *rate = fmt.sample_rate;
             *resampler = Some(Resampler::new(fmt.sample_rate));
-            pcm.reserve(dsp::RATE as usize * 30);
-        }
-        *got_audio = true;
-        if pcm.len() >= MAX_SAMPLES {
-            return;
         }
         mono.clear();
         dsp::downmix(data, fmt.channels, mono);
         let start = pcm.len();
         if let Some(r) = resampler.as_mut() {
-            r.process(mono, pcm);
+            // Feed only what still fits, so `pcm` never grows past its reservation.
+            let room_in = ((MAX_SAMPLES + SLACK - start) as f64 * f64::from(fmt.sample_rate)
+                / f64::from(dsp::RATE)) as usize;
+            r.process(&mono[..mono.len().min(room_in)], pcm);
         }
+        pcm.truncate(MAX_SAMPLES + SLACK);
+        let levels = &self.levels;
         meter.push(&pcm[start..], |l| {
-            levels.rotate_left(1);
-            levels[BARS - 1] = l;
+            for i in 0..BARS - 1 {
+                levels[i].store(levels[i + 1].load(Ordering::Relaxed), Ordering::Relaxed);
+            }
+            levels[BARS - 1].store(l.to_bits(), Ordering::Relaxed);
         });
     }
 
     fn take_pcm(&self) -> Vec<f32> {
-        self.0
-            .lock()
-            .map(|mut g| std::mem::take(&mut g.pcm))
-            .unwrap_or_default()
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        g.closed = true;
+        let mut pcm = std::mem::take(&mut g.pcm);
+        pcm.truncate(MAX_SAMPLES);
+        pcm
     }
 
     fn levels(&self) -> ([f32; BARS], bool) {
-        self.0
-            .lock()
-            .map(|g| (g.levels, g.got_audio))
-            .unwrap_or_default()
+        (
+            std::array::from_fn(|i| f32::from_bits(self.levels[i].load(Ordering::Relaxed))),
+            self.got_audio.load(Ordering::Relaxed),
+        )
+    }
+}
+
+// ------------------------------------------------------------------ watchdog
+
+#[derive(Debug, PartialEq, Eq)]
+enum Watch {
+    Continue,
+    /// fn is no longer held although the tap never reported the release.
+    Released,
+    /// `MAX_LISTEN` reached.
+    TimeUp,
+}
+
+/// Decides when a dictation must end without an event (ADR-0041). The fn state is trusted
+/// as "released" only after it has been seen held once, so a keyboard whose fn bit never
+/// shows in the session flags cannot cut every dictation short.
+#[derive(Default)]
+struct Watchdog {
+    seen_held: bool,
+}
+
+impl Watchdog {
+    fn tick(&mut self, trigger: Trigger, elapsed: Duration, fn_held: bool) -> Watch {
+        if elapsed >= MAX_LISTEN {
+            return Watch::TimeUp;
+        }
+        if trigger != Trigger::Fn {
+            return Watch::Continue;
+        }
+        if fn_held {
+            self.seen_held = true;
+            Watch::Continue
+        } else if self.seen_held {
+            Watch::Released
+        } else {
+            Watch::Continue
+        }
     }
 }
 
@@ -105,6 +198,7 @@ pub enum Trigger {
 }
 
 type SessionTask = Task<EngineResult<Box<dyn Session>>>;
+type Transcript = (Vec<f32>, EngineResult<Option<String>>);
 
 #[derive(Default)]
 enum Phase {
@@ -113,14 +207,23 @@ enum Phase {
     Listening {
         trigger: Trigger,
         started: Instant,
+        /// `None` until the mic finished opening on a background thread.
         input: Option<AudioInput>,
         recorder: Arc<Recorder>,
         session: Option<SessionTask>,
-        engine: EngineKind,
+        config: EngineConfig,
     },
     Transcribing {
         _task: Option<Task<()>>,
     },
+}
+
+/// The clip of the last failed transcription, kept for Retry (ADR-0042).
+struct RetryClip {
+    pcm: Vec<f32>,
+    config: EngineConfig,
+    trigger: Trigger,
+    _expiry: Task<()>,
 }
 
 pub struct Dictation {
@@ -153,6 +256,10 @@ pub struct Voice {
     downloads: Vec<(&'static str, DownloadEntry)>,
     download_ticker: Option<Task<()>>,
     unload_task: Option<Task<()>>,
+    retry: Option<RetryClip>,
+    /// Cached OS answers for the settings pane (H6): filled off the main thread.
+    speech: Option<SpeechEngine>,
+    has_key: Option<bool>,
     /// Last engine error, shown in the settings pane.
     pub last_error: Option<String>,
     demo_levels: bool,
@@ -169,6 +276,7 @@ fn voice(cx: &mut App) -> &mut Voice {
 pub fn activate(cx: &mut App) {
     voice(cx).active = true;
     ensure_fn_monitor(cx);
+    refresh_speech(cx);
 }
 
 pub fn suspend(cx: &mut App) {
@@ -178,13 +286,21 @@ pub fn suspend(cx: &mut App) {
     v.monitor = None;
     v.fn_task = None;
     v.unload_task = None;
+    v.retry = None;
     #[cfg(feature = "whisper")]
     crate::whisper::unload();
 }
 
-/// Run the fn event tap iff the module is on, "hold fn" is enabled and Accessibility is
-/// granted. Cheap; called on activation, settings changes and when our UI renders (the
-/// usual moment after the user granted Accessibility).
+/// The hold-fn tap can run with Input Monitoring (listen-only, preferred) or, failing
+/// that, Accessibility (pass-through active tap; ADR-0041).
+pub fn fn_permission_granted() -> bool {
+    permissions::check(Permission::InputMonitoring) == PermissionState::Granted
+        || permissions::check(Permission::Accessibility) == PermissionState::Granted
+}
+
+/// Run the fn event tap iff the module is on, "hold fn" is enabled and Input Monitoring
+/// or Accessibility is granted. Cheap; called on activation, settings changes and when
+/// our UI renders (the usual moment after the user granted a permission).
 pub fn ensure_fn_monitor(cx: &mut App) {
     let want = cx.try_global::<Voice>().is_some_and(|v| v.active) && voice_settings(cx).hold_fn;
     let v = voice(cx);
@@ -193,9 +309,7 @@ pub fn ensure_fn_monitor(cx: &mut App) {
         v.fn_task = None;
         return;
     }
-    if v.monitor.is_some()
-        || permissions::check(Permission::Accessibility) != PermissionState::Granted
-    {
+    if v.monitor.is_some() || !fn_permission_granted() {
         return;
     }
     let (tx, rx) = async_channel::unbounded();
@@ -206,10 +320,17 @@ pub fn ensure_fn_monitor(cx: &mut App) {
                     cx.update(|cx| on_fn(event, cx));
                 }
             });
+            log::info!(
+                "voice: hold-fn monitor running ({})",
+                if m.listen_only() {
+                    "listen-only"
+                } else {
+                    "active fallback"
+                }
+            );
             let v = voice(cx);
             v.monitor = Some(m);
             v.fn_task = Some(task);
-            log::info!("voice: hold-fn monitor running");
         }
         Err(e) => log::warn!("voice: {e}"),
     }
@@ -245,6 +366,49 @@ fn on_fn(event: FnKeyEvent, cx: &mut App) {
     }
 }
 
+// ------------------------------------------------------------------ cached OS state (H6)
+
+/// Which Apple recognizer exists; `None` until the background check finished.
+pub fn speech_engine(cx: &App) -> Option<SpeechEngine> {
+    cx.try_global::<Voice>().and_then(|v| v.speech)
+}
+
+/// Query the speech engine off the main thread (it builds an SFSpeechRecognizer).
+pub fn refresh_speech(cx: &mut App) {
+    if voice(cx).speech.is_some() {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        let engine = cx.background_spawn(async { pvoice::speech_engine() }).await;
+        cx.update(|cx| {
+            voice(cx).speech = Some(engine);
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
+
+/// Whether a cloud API key is in the Keychain; `None` until checked.
+pub fn has_key(cx: &App) -> Option<bool> {
+    cx.try_global::<Voice>().and_then(|v| v.has_key)
+}
+
+/// Re-read the Keychain off the main thread (it may block on a system prompt).
+pub fn refresh_key(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let has = cx
+            .background_spawn(async {
+                pvoice::secret_get(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT).is_some()
+            })
+            .await;
+        cx.update(|cx| {
+            voice(cx).has_key = Some(has);
+            cx.refresh_windows();
+        });
+    })
+    .detach();
+}
+
 // ------------------------------------------------------------------ public actions
 
 pub fn is_listening(cx: &App) -> bool {
@@ -255,6 +419,12 @@ pub fn is_listening(cx: &App) -> bool {
 pub fn is_busy(cx: &App) -> bool {
     cx.try_global::<Voice>()
         .is_some_and(|v| !matches!(v.phase, Phase::Idle))
+}
+
+/// A failed clip is waiting for Retry.
+pub fn can_retry(cx: &App) -> bool {
+    cx.try_global::<Voice>()
+        .is_some_and(|v| v.retry.is_some() && matches!(v.phase, Phase::Idle))
 }
 
 /// "Listening 0:04" / "Transcribing" for the popover header badge.
@@ -297,40 +467,122 @@ pub fn start(trigger: Trigger, cx: &mut App) {
     // The app to paste into: the HUD never takes focus, so this stays frontmost.
     shell::remember_frontmost(cx);
 
-    let recorder = Arc::new(Recorder::default());
-    let input = if trigger == Trigger::Dev {
-        None
-    } else {
-        let sink = recorder.clone();
-        match AudioInput::start(Box::new(move |data, fmt| sink.push(data, fmt))) {
-            Ok((input, fmt)) => {
-                log::info!("voice: mic {} Hz × {}", fmt.sample_rate, fmt.channels);
-                Some(input)
-            }
-            Err(e) => return notice(&e.to_string(), cx),
-        }
-    };
-
-    let s = voice_settings(cx);
-    let config = EngineConfig::from_settings(&s);
-    let engine = config.kind;
-    let session = cx.background_spawn(async move { config.transcriber().begin() });
+    let recorder = Arc::new(Recorder::new());
+    let config = EngineConfig::from_settings(&voice_settings(cx));
+    let begin = config.clone();
+    let session = cx.background_spawn(async move { begin.transcriber().begin() });
 
     let v = voice(cx);
     v.epoch += 1;
+    let epoch = v.epoch;
     v.notice_task = None;
     v.unload_task = None;
+    v.retry = None; // a new dictation replaces the kept clip
     v.demo_levels = false;
     v.phase = Phase::Listening {
         trigger,
         started: Instant::now(),
-        input,
-        recorder,
+        input: None,
+        recorder: recorder.clone(),
         session: Some(session),
-        engine,
+        config,
     };
-    open_hud(None, cx);
+    if trigger != Trigger::Dev {
+        open_mic(epoch, recorder, cx);
+        spawn_watchdog(epoch, trigger, cx);
+    }
+    open_hud(None, false, cx);
     cx.refresh_windows();
+}
+
+/// Open the mic on a background thread (device open takes ~0.2 s, longer for
+/// Bluetooth) and install it if this dictation is still listening (C2).
+fn open_mic(epoch: u64, recorder: Arc<Recorder>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let opened = cx
+            .background_spawn(async move {
+                AudioInput::start(Box::new(move |data, fmt| recorder.push(data, fmt)))
+            })
+            .await;
+        cx.update(|cx| mic_ready(epoch, opened, cx));
+    })
+    .detach();
+}
+
+fn mic_ready(epoch: u64, opened: Result<(AudioInput, AudioFormat), PlatformError>, cx: &mut App) {
+    let v = voice(cx);
+    let current = v.epoch == epoch;
+    match opened {
+        Ok((input, fmt)) => {
+            if current && let Phase::Listening { input: slot, .. } = &mut v.phase {
+                log::info!("voice: mic {} Hz × {}", fmt.sample_rate, fmt.channels);
+                *slot = Some(input);
+            } else {
+                // Stopped or cancelled before the mic was ready.
+                release_mic(input, cx);
+            }
+        }
+        Err(e) if current && matches!(v.phase, Phase::Listening { .. }) => {
+            v.epoch += 1;
+            v.phase = Phase::Idle;
+            v.press.reset();
+            close_hud(cx);
+            notice(&e.to_string(), cx);
+            cx.refresh_windows();
+        }
+        Err(e) => log::info!("voice: mic failed after the dictation ended: {e}"),
+    }
+}
+
+/// Stop the stream off the main thread (CoreAudio teardown can take a while).
+fn release_mic(input: AudioInput, cx: &mut App) {
+    cx.background_spawn(async move { drop(input) }).detach();
+}
+
+/// Ends a dictation whose end event never came (ADR-0041): fn released while the tap
+/// was blind, or a 5-minute hard stop for every trigger.
+fn spawn_watchdog(epoch: u64, trigger: Trigger, cx: &mut App) {
+    let tick = if trigger == Trigger::Fn {
+        FN_POLL
+    } else {
+        MAX_LISTEN
+    };
+    cx.spawn(async move |cx| {
+        let mut dog = Watchdog::default();
+        loop {
+            cx.background_executor().timer(tick).await;
+            let verdict = cx.update(|cx| {
+                let v = voice(cx);
+                let Phase::Listening { started, .. } = &v.phase else {
+                    return None;
+                };
+                if v.epoch != epoch {
+                    return None;
+                }
+                let elapsed = started.elapsed();
+                let held = trigger == Trigger::Fn && kestrel_platform::fn_key_held();
+                Some(dog.tick(trigger, elapsed, held))
+            });
+            match verdict {
+                None => break,
+                Some(Watch::Continue) => {}
+                Some(Watch::Released) => {
+                    log::info!("voice: fn released without an event; stopping");
+                    cx.update(|cx| on_fn(FnKeyEvent::Up, cx));
+                    break;
+                }
+                Some(Watch::TimeUp) => {
+                    log::info!(
+                        "voice: dictation reached {} s; stopping",
+                        MAX_LISTEN.as_secs()
+                    );
+                    cx.update(stop);
+                    break;
+                }
+            }
+        }
+    })
+    .detach();
 }
 
 /// Stop listening and transcribe what was captured.
@@ -342,50 +594,84 @@ pub fn stop(cx: &mut App) {
         input,
         recorder,
         session,
-        engine,
+        config,
     } = std::mem::take(&mut v.phase)
     else {
         return;
     };
-    drop(input); // mic off now
     let pcm = recorder.take_pcm();
     let epoch = v.epoch;
+    if let Some(input) = input {
+        release_mic(input, cx); // mic off now
+    }
     let task = cx.spawn(async move |cx| {
         let session = match session {
             Some(t) => t.await,
             None => Err("no engine".into()),
         };
-        let result = cx
+        let (pcm, result) = cx
             .background_spawn(async move { transcribe(pcm, session) })
             .await;
-        cx.update(|cx| finished(epoch, trigger, engine, result, cx));
+        cx.update(|cx| finished(epoch, trigger, config, pcm, result, cx));
     });
     voice(cx).phase = Phase::Transcribing { _task: Some(task) };
     cx.refresh_windows();
 }
 
-fn transcribe(
-    pcm: Vec<f32>,
-    session: EngineResult<Box<dyn Session>>,
-) -> EngineResult<Option<String>> {
+/// Transcribe the clip with a fresh engine session; on failure the clip comes back for
+/// Retry.
+fn transcribe(pcm: Vec<f32>, session: EngineResult<Box<dyn Session>>) -> Transcript {
     let audio = pcm.len() as f32 / dsp::RATE as f32;
     let Some(range) = dsp::speech_range(&pcm) else {
         log::info!("voice: no speech in {audio:.1} s");
-        return Ok(None);
+        return (pcm, Ok(None));
     };
     let started = Instant::now();
-    let text = session?.finish(&pcm[range])?;
-    log::info!(
-        "voice: transcribed {audio:.1} s of audio in {:.0?}",
-        started.elapsed()
-    );
-    Ok(Some(clean(&text)))
+    let result = session.and_then(|s| s.finish(&pcm[range]));
+    if result.is_ok() {
+        log::info!(
+            "voice: transcribed {audio:.1} s of audio in {:.0?}",
+            started.elapsed()
+        );
+    }
+    (pcm, result.map(|t| Some(clean(&t))))
+}
+
+/// Run the last failed clip through a new session of the same engine.
+pub fn retry(cx: &mut App) {
+    if !matches!(voice(cx).phase, Phase::Idle) {
+        return;
+    }
+    let Some(RetryClip {
+        pcm,
+        config,
+        trigger,
+        ..
+    }) = voice(cx).retry.take()
+    else {
+        return;
+    };
+    let v = voice(cx);
+    v.epoch += 1;
+    let epoch = v.epoch;
+    v.unload_task = None;
+    let begin = config.clone();
+    let task = cx.spawn(async move |cx| {
+        let (pcm, result) = cx
+            .background_spawn(async move { transcribe(pcm, begin.transcriber().begin()) })
+            .await;
+        cx.update(|cx| finished(epoch, trigger, config, pcm, result, cx));
+    });
+    voice(cx).phase = Phase::Transcribing { _task: Some(task) };
+    open_hud(None, false, cx);
+    cx.refresh_windows();
 }
 
 fn finished(
     epoch: u64,
     trigger: Trigger,
-    engine: EngineKind,
+    config: EngineConfig,
+    pcm: Vec<f32>,
     result: EngineResult<Option<String>>,
     cx: &mut App,
 ) {
@@ -394,11 +680,12 @@ fn finished(
         return; // cancelled meanwhile
     }
     v.phase = Phase::Idle;
-    if engine == EngineKind::Whisper {
+    if config.kind == EngineKind::Whisper {
         schedule_unload(cx);
     }
     match result {
         Ok(Some(text)) if !text.is_empty() => {
+            drop(pcm);
             push_history(text.clone(), cx);
             close_hud(cx);
             if trigger == Trigger::Dev {
@@ -411,10 +698,27 @@ fn finished(
         Err(e) => {
             log::warn!("voice: {e}");
             voice(cx).last_error = Some(e.clone());
-            notice(&e, cx);
+            keep_for_retry(pcm, config, trigger, cx);
+            notice_with(&e, true, cx);
         }
     }
     cx.refresh_windows();
+}
+
+fn keep_for_retry(pcm: Vec<f32>, config: EngineConfig, trigger: Trigger, cx: &mut App) {
+    let expiry = cx.spawn(async move |cx| {
+        cx.background_executor().timer(RETRY_FOR).await;
+        cx.update(|cx| {
+            voice(cx).retry = None;
+            cx.refresh_windows();
+        });
+    });
+    voice(cx).retry = Some(RetryClip {
+        pcm,
+        config,
+        trigger,
+        _expiry: expiry,
+    });
 }
 
 /// Paste at the cursor, or leave it on the clipboard when we may not post keystrokes.
@@ -438,8 +742,14 @@ pub fn cancel(cx: &mut App) {
         return;
     }
     v.epoch += 1;
-    v.phase = Phase::Idle; // drops stream, buffer, session
+    let old = std::mem::take(&mut v.phase); // drops buffer and session
     v.press.reset();
+    if let Phase::Listening {
+        input: Some(input), ..
+    } = old
+    {
+        release_mic(input, cx);
+    }
     close_hud(cx);
     cx.refresh_windows();
 }
@@ -543,14 +853,15 @@ pub fn hud_snapshot(cx: &App) -> HudSnapshot {
     }
 }
 
-fn open_hud(notice: Option<SharedString>, cx: &mut App) {
+/// `retry` adds a clickable Retry button to a notice.
+fn open_hud(notice: Option<SharedString>, retry: bool, cx: &mut App) {
     close_hud(cx);
     if notice.is_none() {
         let grab = shell::grab_hotkey("escape", cancel, cx);
         voice(cx).esc_grab = grab;
     }
     let gen_now = voice(cx).hud_gen;
-    let Some(opening) = hud::open(notice, cx) else {
+    let Some(opening) = hud::open(notice, retry, cx) else {
         return;
     };
     cx.spawn(async move |cx| {
@@ -583,6 +894,11 @@ fn close_hud(cx: &mut App) {
 
 /// A short message pill under the menu bar that closes itself.
 pub fn notice(text: &str, cx: &mut App) {
+    notice_with(text, false, cx);
+}
+
+/// A notice, optionally with a Retry button for the clip kept after a failure.
+fn notice_with(text: &str, retry: bool, cx: &mut App) {
     let first_line: String = text
         .lines()
         .next()
@@ -590,10 +906,11 @@ pub fn notice(text: &str, cx: &mut App) {
         .chars()
         .take(80)
         .collect();
-    open_hud(Some(first_line.into()), cx);
+    open_hud(Some(first_line.into()), retry, cx);
     let gen_now = voice(cx).hud_gen;
     let task = cx.spawn(async move |cx| {
-        cx.background_executor().timer(NOTICE_FOR).await;
+        let shown = if retry { RETRY_NOTICE_FOR } else { NOTICE_FOR };
+        cx.background_executor().timer(shown).await;
         cx.update(|cx| {
             if voice(cx).hud_gen == gen_now && matches!(voice(cx).phase, Phase::Idle) {
                 close_hud(cx);
@@ -638,8 +955,16 @@ pub fn download_view(id: &str, cx: &App) -> DownloadView {
 }
 
 pub fn start_download(spec: &'static ModelSpec, cx: &mut App) {
-    let state = Arc::new(Download::default());
     let v = voice(cx);
+    // A cancelled download keeps `running` until its thread exits; starting another one
+    // meanwhile would append to the same `.part` from two threads (L7).
+    if v.downloads
+        .iter()
+        .any(|(id, e)| *id == spec.id && e.running)
+    {
+        return;
+    }
+    let state = Arc::new(Download::default());
     v.downloads.retain(|(id, _)| *id != spec.id);
     v.downloads.push((
         spec.id,
@@ -743,8 +1068,7 @@ pub fn dev_hook(cx: &mut App) {
         start(Trigger::Dev, cx);
         voice(cx).demo_levels = true;
         if rest == ":transcribing" {
-            let v = voice(cx);
-            v.phase = Phase::Transcribing { _task: None };
+            voice(cx).phase = Phase::Transcribing { _task: None };
         }
     }
 }
@@ -805,6 +1129,96 @@ mod tests {
         let pcm = r.take_pcm();
         assert!((pcm.len() as i64 - 16_000).abs() <= 2);
         assert!(r.take_pcm().is_empty());
+    }
+
+    #[test]
+    fn recorder_never_grows_past_its_reservation() {
+        let r = Recorder::new();
+        let cap = r.inner.lock().unwrap().pcm.capacity();
+        assert!(cap >= MAX_SAMPLES + SLACK);
+        // Pretend 5 minutes were already captured, minus a few samples.
+        r.inner.lock().unwrap().pcm.resize(MAX_SAMPLES - 10, 0.0);
+        let fmt = AudioFormat {
+            sample_rate: 48_000,
+            channels: 1,
+        };
+        let buf = vec![0.25f32; 4800]; // 100 ms
+        for _ in 0..20 {
+            r.push(&buf, fmt);
+        }
+        {
+            let g = r.inner.lock().unwrap();
+            assert_eq!(g.pcm.capacity(), cap, "no reallocation on the audio thread");
+            assert!(g.pcm.len() >= MAX_SAMPLES && g.pcm.len() <= MAX_SAMPLES + SLACK);
+        }
+        assert_eq!(r.take_pcm().len(), MAX_SAMPLES);
+        // Late callbacks after the take are ignored and allocate nothing.
+        r.push(&buf, fmt);
+        let g = r.inner.lock().unwrap();
+        assert_eq!((g.pcm.len(), g.pcm.capacity()), (0, 0));
+    }
+
+    #[test]
+    fn recorder_skips_a_buffer_instead_of_blocking() {
+        let r = Recorder::new();
+        let fmt = AudioFormat {
+            sample_rate: 16_000,
+            channels: 1,
+        };
+        let held = r.inner.lock().unwrap();
+        r.push(&[0.5; 160], fmt); // returns at once
+        drop(held);
+        assert!(r.levels().1, "the stream still counts as live");
+        assert!(r.take_pcm().is_empty());
+    }
+
+    #[test]
+    fn watchdog_releases_a_missed_fn_up() {
+        let mut d = Watchdog::default();
+        let s = Duration::from_secs;
+        assert_eq!(d.tick(Trigger::Fn, s(1), true), Watch::Continue);
+        assert_eq!(d.tick(Trigger::Fn, s(2), true), Watch::Continue);
+        assert_eq!(d.tick(Trigger::Fn, s(3), false), Watch::Released);
+    }
+
+    #[test]
+    fn watchdog_needs_to_see_fn_held_once() {
+        // If the session flags never show fn, the poll must not end every dictation.
+        let mut d = Watchdog::default();
+        for i in 1..10 {
+            assert_eq!(
+                d.tick(Trigger::Fn, Duration::from_secs(i), false),
+                Watch::Continue
+            );
+        }
+    }
+
+    #[test]
+    fn watchdog_hard_stops_every_trigger() {
+        for trigger in [Trigger::Fn, Trigger::Toggle] {
+            let mut d = Watchdog::default();
+            assert_eq!(
+                d.tick(trigger, MAX_LISTEN - Duration::from_secs(1), true),
+                Watch::Continue
+            );
+            assert_eq!(d.tick(trigger, MAX_LISTEN, true), Watch::TimeUp);
+        }
+        // Toggle ignores the fn state entirely.
+        let mut d = Watchdog::default();
+        d.tick(Trigger::Toggle, Duration::from_secs(1), true);
+        assert_eq!(
+            d.tick(Trigger::Toggle, Duration::from_secs(2), false),
+            Watch::Continue
+        );
+    }
+
+    #[test]
+    fn failed_transcription_returns_the_clip() {
+        // 1 s of a loud tone so the speech gate keeps it.
+        let pcm: Vec<f32> = (0..16_000).map(|i| 0.5 * (i as f32 * 0.1).sin()).collect();
+        let (back, result) = transcribe(pcm.clone(), Err("network down".into()));
+        assert_eq!(result, Err("network down".to_owned()));
+        assert_eq!(back, pcm, "kept for Retry");
     }
 
     #[test]

@@ -4,7 +4,8 @@
 //! black silhouette exactly as tall as the notch, with the housing's concave shoulders
 //! and rounded bottom corners, extending a wing on each side — the Kestrel mark on the
 //! left, live level bars on the right. Nothing is interactive (clicks pass through to the
-//! menu bar); Esc cancels via a temporary global shortcut held only while dictating.
+//! menu bar); Esc cancels via a temporary global shortcut held only while dictating. The
+//! one exception is an error notice with a Retry button (ADR-0042), which takes clicks.
 //!
 //! Every size derives from the live notch height (≈32 pt on 14" / 13" / 15", ≈38 pt on
 //! 16" at default scaling; both vary with the chosen resolution), so no model table is
@@ -16,9 +17,10 @@
 
 use crate::dictation::{self, HudPhase};
 use gpui::{
-    App, AppContext, Bounds, Context, DisplayId, Hsla, IntoElement, ParentElement, PathBuilder,
-    Pixels, Render, SharedString, Styled, Task, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowKind, WindowOptions, canvas, div, point, px, size,
+    App, AppContext, Bounds, Context, DisplayId, Hsla, InteractiveElement, IntoElement,
+    ParentElement, PathBuilder, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
+    Task, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div,
+    point, px, size,
 };
 use kestrel_platform::{DisplayGeometry, OverlayLevel};
 use kestrel_ui::components::icon;
@@ -158,12 +160,18 @@ fn hardware_black() -> Hsla {
 pub struct Hud {
     frame: HudFrame,
     notice: Option<SharedString>,
+    retry: bool,
     opened: Instant,
     _ticker: Option<Task<()>>,
 }
 
 impl Hud {
-    fn new(frame: HudFrame, notice: Option<SharedString>, cx: &mut Context<Self>) -> Self {
+    fn new(
+        frame: HudFrame,
+        notice: Option<SharedString>,
+        retry: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
         // Notices are static; the live HUD redraws until its window is removed.
         let ticker = notice.is_none().then(|| {
             cx.spawn(async move |this, cx| {
@@ -178,6 +186,7 @@ impl Hud {
         Self {
             frame,
             notice,
+            retry,
             opened: Instant::now(),
             _ticker: ticker,
         }
@@ -191,14 +200,20 @@ impl Hud {
     }
 }
 
-/// Open a HUD window. `notice` shows a one-line message capsule instead of the live HUD.
+/// Open a HUD window. `notice` shows a one-line message capsule instead of the live HUD;
+/// `retry` adds a Retry button to it (and lets the window take clicks).
 pub fn open(
     notice: Option<SharedString>,
+    retry: bool,
     cx: &mut App,
 ) -> Option<Task<anyhow::Result<gpui::AnyWindowHandle>>> {
     let display = target_display()?;
+    let retry = retry && notice.is_some();
     let f = match &notice {
-        Some(text) => capsule(&display, Some(notice_width(text))),
+        Some(text) => capsule(
+            &display,
+            Some(notice_width(text) + if retry { retry_width() } else { 0.0 }),
+        ),
         None => frame(&display),
     };
     let (x, y, w, h) = f.rect;
@@ -221,10 +236,18 @@ pub fn open(
     let opening = cx.open_window(options, move |window, cx| {
         if let Some(view) = kestrel_module_api::shell::native_view(window) {
             kestrel_platform::configure_overlay(view, f.display_id, f.rect, OverlayLevel::Hud);
+            if retry {
+                kestrel_platform::voice::set_overlay_clickable(view, true);
+            }
         }
-        cx.new(|cx| Hud::new(f, notice, cx))
+        cx.new(|cx| Hud::new(f, notice, retry, cx))
     });
     Some(cx.spawn(async move |_| opening.await.map(Into::into)))
+}
+
+/// Extra notice width for the Retry button ("Retry" in label-sm plus the row gap).
+fn retry_width() -> f32 {
+    notice_width("Retry") - notice_width("") + space::SM.as_f32()
 }
 
 /// Rough width of a notice capsule: label-sm glyphs average ~0.6 em, plus icon and padding.
@@ -278,7 +301,19 @@ impl Render for Hud {
                 .border_color(ink.outline_variant)
                 .text_color(ink.on_surface)
                 .child(icon("mic", 14., ink.tertiary))
-                .child(div().t_label_sm().truncate().child(text.clone()))
+                .child(div().min_w_0().t_label_sm().truncate().child(text.clone()))
+                .when_capsule(self.retry, |d| {
+                    d.child(
+                        div()
+                            .id("voice-retry")
+                            .flex_none()
+                            .t_label_sm()
+                            .text_color(ink.tertiary)
+                            .cursor_pointer()
+                            .child("Retry")
+                            .on_click(|_, _, cx| dictation::retry(cx)),
+                    )
+                })
                 .into_any_element();
         }
 

@@ -3,6 +3,7 @@
 use crate::PlatformError;
 use crate::voice::SpeechEngine;
 use std::ffi::{CStr, CString, c_char, c_void};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 unsafe extern "C" {
@@ -14,13 +15,16 @@ unsafe extern "C" {
     fn kestrel_speech_free(s: *mut c_char);
 }
 
+/// Cached for the process lifetime: the query constructs an SFSpeechRecognizer, which
+/// is too slow for a render path, and the answer depends only on OS and hardware.
 pub fn speech_engine() -> SpeechEngine {
+    static ENGINE: OnceLock<SpeechEngine> = OnceLock::new();
     // SAFETY: no arguments; only queries availability.
-    match unsafe { kestrel_speech_engine() } {
+    *ENGINE.get_or_init(|| match unsafe { kestrel_speech_engine() } {
         2 => SpeechEngine::Transcriber,
         1 => SpeechEngine::Legacy,
         _ => SpeechEngine::Unavailable,
-    }
+    })
 }
 
 /// An in-flight recognition. Dropping it without `finish` cancels it.

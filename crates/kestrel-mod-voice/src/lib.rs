@@ -93,7 +93,13 @@ impl Module for VoiceModule {
     }
 
     fn permissions(&self) -> &'static [Permission] {
-        &[Permission::Microphone, Permission::Accessibility]
+        // Input Monitoring: listen-only fn tap; Accessibility: paste with ⌘V (and the
+        // fn tap's fallback when Input Monitoring is not granted; ADR-0041).
+        &[
+            Permission::Microphone,
+            Permission::InputMonitoring,
+            Permission::Accessibility,
+        ]
     }
 
     fn commands(&self, cx: &App) -> Vec<Command> {
@@ -112,6 +118,15 @@ impl Module for VoiceModule {
             .subtitle("Voice")
             .keywords(KEYWORDS),
         ];
+        if dictation::can_retry(cx) {
+            cmds.push(
+                Command::new("voice.retry", "Retry last dictation", "mic", |_, cx| {
+                    dictation::retry(cx)
+                })
+                .subtitle("Voice · the failed recording is kept for a minute")
+                .keywords(KEYWORDS),
+            );
+        }
         if let Some(last) = dictation::with_history(cx, |h| h.front().map(|d| d.text.clone())) {
             cmds.push(
                 Command::new(
