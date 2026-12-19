@@ -3,7 +3,9 @@
 mod commands;
 mod hotkeys;
 mod logger;
+mod login_item;
 mod modules;
+mod onboarding;
 mod popover;
 mod settings_window;
 mod telemetry;
@@ -88,6 +90,9 @@ fn main() {
             })
             .detach();
 
+            if std::env::var_os("KESTREL_OPEN").is_none() {
+                onboarding::open_if_first_run(cx);
+            }
             dev_open_on_launch(cx);
 
             cx.spawn(async move |cx| {
@@ -120,7 +125,7 @@ fn toggle_popover_from_hotkey(cx: &mut App) {
     }
 }
 
-/// Dev aid for screenshots/tests: `KESTREL_OPEN=popover|settings[:pane]` opens a surface
+/// Dev aid for screenshots/tests: `KESTREL_OPEN=popover|settings[:pane]|onboarding` opens a surface
 /// at launch without clicking the menu bar.
 fn dev_open_on_launch(cx: &mut App) {
     let Ok(what) = std::env::var("KESTREL_OPEN") else {
@@ -159,6 +164,7 @@ fn dev_open_on_launch(cx: &mut App) {
                 cx,
             );
         }
+        ("onboarding", _) => onboarding::open(cx),
         _ => log::warn!("KESTREL_OPEN: unknown surface {what}"),
     }
 }

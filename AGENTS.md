@@ -13,9 +13,12 @@
 - Build: `cargo build` (release: `cargo build --release`)
 - Test: `cargo test --workspace`
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`
-- Run: `cargo run` (binary `kestrel`; menu-bar icon only, no Dock icon). `KESTREL_LOG=info` for logs; `KESTREL_OPEN=popover` or `KESTREL_OPEN=settings[:awake|general|…]` opens a surface at launch (screenshots, manual QA).
+- Run: `cargo run` (binary `kestrel`; menu-bar icon only, no Dock icon). `KESTREL_LOG=info` for logs; `KESTREL_OPEN=popover`, `KESTREL_OPEN=settings[:awake|general|…]` or `KESTREL_OPEN=onboarding` opens a surface at launch (screenshots, manual QA).
 - Build without some modules: `cargo build -p kestrel-app --no-default-features --features awake,clipboard,dev-shaders`
 - `dev-shaders` (default) compiles Metal shaders at runtime because this machine has only Command Line Tools; release/CI builds with Xcode should drop it (ADR-0009).
+- Bundle: `scripts/bundle.sh [--skip-build] [--zip] [--dmg]` → `dist/Kestrel.app` (honors `CARGO_TARGET_DIR`; drops `dev-shaders` when `xcrun -f metal` exists; ADR-0036). Run it with `open --env KESTREL_OPEN=… dist/Kestrel.app`. App icon: edit `crates/kestrel-app/assets/AppIcon.svg`, then `scripts/make-icon.sh`.
+- Signing: `scripts/dev-cert.sh` once creates the self-signed "Kestrel Dev" identity; bundle.sh uses it automatically. Ad-hoc builds change cdhash each build, so TCC grants silently stop matching.
+- TCC: test permission flows only from the bundle launched with `open` (a terminal launch charges the terminal). Reset with `tccutil reset Accessibility dev.kestrel.Kestrel` (also `ScreenCapture`, `Microphone`). Launch at login (SMAppService) also needs the bundle.
 - Measure: Activity Monitor "Memory" / `top -l 1 -pid <pid> -stats mem` = phys_footprint (the budget metric, ADR-0014).
 
 ## Adding a module

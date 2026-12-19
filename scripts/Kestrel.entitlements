@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Hardened-runtime entitlements for Developer ID builds (ADR-0022, ADR-0036).
+     Not sandboxed: the event tap and CGEventPost paste need it (ADR-0016). -->
+<plist version="1.0">
+<dict>
+  <!-- Microphone while dictating (Voice module). -->
+  <key>com.apple.security.device.audio-input</key><true/>
+</dict>
+</plist>

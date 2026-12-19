@@ -48,7 +48,7 @@ Cross-platform: only `kestrel-platform` (and the Swift shim for voice) contains 
 - Settings persisted to `settings.json`.
 - Exit: budgets above met; `cargo test`, `clippy -D warnings` clean.
 - Measured (release, M-series, macOS 27.0.1): binary 4.8 MB; idle with no window 11 MB footprint and 0.00 s CPU over 30 s; popover open 29 MB, ~0.3 % CPU (2 s telemetry tick, only while open); status item 111 ms after launch (415 ms on the very first launch of a new binary).
-- Not yet: global hotkeys (Phase 2), launch at login (Phase 5), Custom duration / battery / app triggers for Keep Awake (Phase 2), search field has no IME/selection (minimal key handling).
+- Not yet: global hotkeys (Phase 2), search field has no IME/selection (minimal key handling). Launch at login and the Keep Awake custom duration / battery / app / download triggers landed with Phase 5 (ADR-0037, ADR-0038).
 
 ### Phase 2 — Clipboard (Flycut replacement)
 - Pasteboard watcher (adaptive changeCount poll, paused on sleep/lock), concealed/transient + ignored apps, source app.
@@ -69,8 +69,12 @@ Cross-platform: only `kestrel-platform` (and the Swift shim for voice) contains 
 - Engine trait: Apple SpeechTranscriber (Swift shim) default → whisper-rs local models + downloader (resume, SHA-256) → OpenAI-compatible cloud over NSURLSession.
 - Paste at cursor, record as Voice item in feed; Voice & Models settings pane.
 
-### Phase 5 — Polish & ship
+### Phase 5 — Polish & ship (built 2026-12-19; Developer ID signing/notarization pending)
 - Launch at login (SMAppService), permissions onboarding flow, bundle script, signing/notarization, CI with Xcode (precompiled shaders), memory/CPU regression check in CI.
+- Done: `scripts/bundle.sh` → `dist/Kestrel.app` (bundle id `dev.kestrel.Kestrel`, LSUIElement, macOS 14 floor, mic/speech usage strings, committed `AppIcon.icns` from `AppIcon.svg` via `scripts/make-icon.sh`; signs with `$KESTREL_SIGN_IDENTITY` → "Kestrel Dev" → ad-hoc; hardened runtime + entitlements + optional notarization for Developer ID; `--zip`/`--dmg`) and `scripts/dev-cert.sh` (ADR-0036). Launch at login row in General backed by `SMAppService.mainAppService` (ADR-0037). First-run welcome window with modules, permissions (Grant buttons, re-checked on focus) and the menu-bar hint; `KESTREL_OPEN=onboarding` (ADR-0039). `.github/workflows/ci.yml`: fmt, clippy, test, release bundle without dev-shaders, ≤ 8 MB binary gate, idle-footprint smoke check (report-only), zip artifact.
+- Keep Awake completed: Custom (30m/2h/4h/8h/until HH:MM, parsed from `settings.json`), battery guard (IOPS run-loop source, session-scoped), "while a watched app is running" (NSWorkspace observers; 10 s process scan only for CLI names while armed), "while a file is downloading" (5 s stat only during that session, ends after 30 s stable), menu-bar icon tinted while active (ADR-0038).
+- Verified on this Mac: bundle signs with a stable DR (`identifier "dev.kestrel.Kestrel" and certificate leaf = …`) using a throwaway-keychain "Kestrel Dev"; `plutil -lint` OK; `open` → process type `UIElement` (no Dock icon); app trigger on Finder held both assertions in `pmset -g assertions` and armed the battery guard; release binary 4.90 MB (was 4.82 MB).
+- Not verified: SMAppService register/unregister from the UI (row reads status correctly from the bundle, "Off"); notarization (no Developer ID); the CI workflow has not run yet; precompiled-shader build (no Xcode here).
 
 ### Phase 6 — Launcher (future, Raycast-like)
 - ⌥Space command palette over `CommandSource`s (module commands, apps, files), out-of-process manifest extensions (ADR-0010 research), macOS "toolbar" style surface. Needs designs first.

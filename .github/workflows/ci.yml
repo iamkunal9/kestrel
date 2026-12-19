@@ -1,0 +1,71 @@
+# CI on a macOS runner with Xcode (ADR-0022, ADR-0036): lint, test, release bundle
+# with precompiled shaders (no dev-shaders), budget checks, bundle artifact.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # CFBundleVersion = commit count
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Xcode Metal compiler present
+        run: xcrun -f metal
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace
+
+      # bundle.sh sees `metal` and builds with --no-default-features (precompiled shaders).
+      # Without KESTREL_SIGN_IDENTITY the bundle is ad-hoc signed (fine for an artifact).
+      - name: Release bundle
+        run: scripts/bundle.sh --zip
+
+      - name: Binary size budget (≤ 8 MB, docs/PLAN.md)
+        run: |
+          size=$(stat -f %z dist/Kestrel.app/Contents/MacOS/kestrel)
+          echo "release binary: $size bytes"
+          test "$size" -le 8388608
+
+      # Footprint with no window open must stay under 25 MB (ADR-0014). Runner GUI
+      # sessions vary, so this reports but does not fail the build yet.
+      - name: Idle memory smoke check
+        continue-on-error: true
+        run: |
+          dist/Kestrel.app/Contents/MacOS/kestrel & pid=$!
+          sleep 10
+          top -l 1 -pid "$pid" -stats pid,mem,cpu | tail -1
+          mem=$(top -l 1 -pid "$pid" -stats mem | tail -1 | tr -d ' M+')
+          kill "$pid"
+          echo "footprint: ${mem} MB"
+          test "${mem%.*}" -lt 25
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Kestrel-app
+          path: dist/Kestrel-*.zip
+          if-no-files-found: error
