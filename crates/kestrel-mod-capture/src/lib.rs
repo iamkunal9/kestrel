@@ -27,10 +27,16 @@ use kestrel_module_api::{Command, Hotkey, Module, Permission};
 use kestrel_platform::PlatformError;
 use kestrel_platform::capture::{self, CapturedImage, ImageFormat};
 use std::future::Future;
-use std::path::PathBuf;
-use std::time::SystemTime;
+use std::path::{Path, PathBuf};
+use std::pin::pin;
+use std::task::Poll;
+use std::time::{Duration, SystemTime};
 
 pub const ID: &str = "capture";
+
+/// A ScreenCaptureKit call that has not answered by now never will (pending TCC prompt,
+/// `replayd` hang, display removed): give up so the capture hotkeys keep working.
+const CAPTURE_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub const HOTKEY_FULL: &str = "capture.full";
 pub const HOTKEY_AREA: &str = "capture.area";
@@ -75,7 +81,7 @@ pub fn capture_full(cx: &mut App) {
     let display = kestrel_platform::displays()
         .into_iter()
         .find(|d| d.id == id);
-    let pending = capture_async(id);
+    let pending = capture_async(id, cx);
     cx.spawn(async move |cx| {
         let result = pending.await;
         cx.update(|cx| match result {
@@ -110,19 +116,38 @@ pub fn recognize_area(cx: &mut App) {
     overlay::start(Purpose::Ocr, cx)
 }
 
-/// One display, at native resolution, as a future.
+/// One display, at native resolution, as a future that fails after `CAPTURE_TIMEOUT`.
 pub(crate) fn capture_async(
     display: u32,
+    cx: &App,
 ) -> impl Future<Output = Result<CapturedImage, PlatformError>> + 'static {
     let (tx, rx) = async_channel::bounded(1);
     capture::capture_display(display, move |r| {
-        let _ = tx.send_blocking(r);
+        // A late result (after the timeout dropped the receiver) is simply discarded.
+        let _ = tx.try_send(r);
     });
-    async move {
-        rx.recv()
-            .await
-            .unwrap_or_else(|_| Err(PlatformError("capture was cancelled".into())))
-    }
+    let timer = cx.background_executor().timer(CAPTURE_TIMEOUT);
+    first(
+        async move {
+            rx.recv()
+                .await
+                .unwrap_or_else(|_| Err(PlatformError("capture was cancelled".into())))
+        },
+        async move {
+            timer.await;
+            Err(PlatformError("screen capture did not respond".into()))
+        },
+    )
+}
+
+/// Whichever future finishes first; the other is dropped.
+pub(crate) async fn first<T>(a: impl Future<Output = T>, b: impl Future<Output = T>) -> T {
+    let (mut a, mut b) = (pin!(a), pin!(b));
+    std::future::poll_fn(move |cx| match a.as_mut().poll(cx) {
+        Poll::Ready(v) => Poll::Ready(v),
+        Poll::Pending => b.as_mut().poll(cx),
+    })
+    .await
 }
 
 pub(crate) fn capture_failed(err: Option<PlatformError>, cx: &mut App) {
@@ -218,6 +243,11 @@ fn blur_pii(mut img: CapturedImage) -> CapturedImage {
 }
 
 /// Encode, write (new file or `prev`'s), optionally copy, and record in the feed.
+///
+/// The file is written to a temp name and renamed into place, so a failed re-save never
+/// truncates the previous good file. If the folder cannot be written, the shot goes to
+/// `~/Desktop` instead (and `Saved::fallback` says so). The clipboard copy happens even
+/// when saving fails.
 pub(crate) fn persist(
     img: CapturedImage,
     annotated: bool,
@@ -227,12 +257,8 @@ pub(crate) fn persist(
 ) -> Task<Result<Saved, String>> {
     let s = settings::get(cx);
     let format = s.format.image_format();
-    let path = match &prev {
-        Some(p) => p.path.clone(),
-        None => s
-            .output_dir()
-            .join(store::file_name(SystemTime::now(), format.extension())),
-    };
+    let dir = s.output_dir();
+    let name = store::file_name(SystemTime::now(), format.extension());
     let key = prev.as_ref().map_or_else(store::new_key, |p| p.key);
     let retina = s.retina;
     cx.spawn(async move |cx| {
@@ -252,55 +278,140 @@ pub(crate) fn persist(
                 (true, ImageFormat::Png) => Some(encoded.clone()),
                 (true, _) => Some(img.encode(ImageFormat::Png).map_err(|e| e.to_string())?),
             };
-            if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            }
-            std::fs::write(&path, &encoded).map_err(|e| format!("{}: {e}", path.display()))?;
+            let written = save_file(
+                &encoded,
+                prev.as_ref().map(|p| p.path.as_path()),
+                &dir,
+                &name,
+            );
             Ok::<_, String>((
                 img.width,
                 img.height,
                 img.scale,
                 encoded.len() as u64,
                 png,
-                path,
+                written,
             ))
         });
-        let (width, height, scale, bytes, png, path) = work.await?;
+        let (width, height, scale, bytes, png, written) = work.await?;
         cx.update(|cx| {
             if let Some(png) = png {
                 // Marked as Kestrel's own: clipboard history skips it; the shot is
                 // recorded in this module's feed instead.
                 capture::copy_png(&png, true);
             }
-            store::upsert(
-                store::Shot {
-                    key,
-                    path: path.clone(),
-                    width,
-                    height,
-                    scale,
-                    bytes,
-                    annotated,
-                    at: store::now_secs(),
-                },
-                cx,
-            );
+            if let Ok((path, _)) = &written {
+                store::upsert(
+                    store::Shot {
+                        key,
+                        path: path.clone(),
+                        width,
+                        height,
+                        scale,
+                        bytes,
+                        annotated,
+                        at: store::now_secs(),
+                    },
+                    cx,
+                );
+            }
         });
-        cx.update(trim_soon);
+        let (path, fallback) = written?;
+        if let Some(why) = &fallback {
+            let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
+            cx.update(|cx| {
+                toast::show(
+                    "capture",
+                    format!("Saved to {} instead", folder.display()),
+                    why.clone(),
+                    6,
+                    cx,
+                )
+            });
+        }
         Ok(Saved { key, path, bytes })
     })
 }
 
-/// Give freed image buffers back to the OS shortly after a capture surface closes (the
-/// allocator otherwise keeps tens of MB cached, ADR-0014 budget).
-pub(crate) fn trim_soon(cx: &mut App) {
-    cx.spawn(async move |cx| {
-        cx.background_executor()
-            .timer(std::time::Duration::from_millis(700))
-            .await;
-        capture::trim_memory();
-    })
-    .detach();
+/// Write `bytes` atomically: over `prev` (re-save of an annotated shot) or as a new,
+/// non-colliding file in `dir`. On failure, try `~/Desktop`. Returns the path written
+/// and, for a fallback, why the first choice failed.
+fn save_file(
+    bytes: &[u8],
+    prev: Option<&Path>,
+    dir: &Path,
+    name: &str,
+) -> Result<(PathBuf, Option<String>), String> {
+    let first = match prev {
+        Some(p) => write_atomic(p, bytes).map(|()| p.to_path_buf()),
+        None => write_new(dir, name, bytes),
+    };
+    let err = match first {
+        Ok(path) => return Ok((path, None)),
+        Err(e) => e,
+    };
+    log::warn!("saving screenshot: {err}");
+    let desktop = settings::expand_home("~/Desktop");
+    let fallback_name = prev
+        .and_then(|p| p.file_name())
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| name.to_owned());
+    if prev.is_none() && dir == desktop {
+        return Err(err);
+    }
+    write_new(&desktop, &fallback_name, bytes)
+        .map(|path| (path, Some(err.clone())))
+        .map_err(|e2| format!("{err}; {e2}"))
+}
+
+/// Temp file + fsync + rename: readers never see a partial image and a failed write
+/// leaves the old file intact.
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let fail = |e: std::io::Error| format!("{}: {e}", path.display());
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
+    let tmp = dir.join(format!(".{file_name}.{}.tmp", std::process::id()));
+    let result = std::fs::File::create(&tmp)
+        .and_then(|mut f| {
+            f.write_all(bytes)?;
+            f.sync_all()
+        })
+        .and_then(|()| std::fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result.map_err(fail)
+}
+
+/// Write a new file named `name` in `dir`, adding " 2", " 3", … before the extension if
+/// that name is taken (two captures in the same second).
+fn write_new(dir: &Path, name: &str, bytes: &[u8]) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for n in 1..1000 {
+        let path = dir.join(store::numbered(name, n));
+        // Reserve the name atomically, then replace it with the finished file.
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => {
+                return write_atomic(&path, bytes)
+                    .inspect_err(|_| {
+                        let _ = std::fs::remove_file(&path);
+                    })
+                    .map(|()| path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{}: {e}", path.display())),
+        }
+    }
+    Err(format!("{}: too many files named {name}", dir.display()))
 }
 
 /// OCR flow: helper process → copy text → toast.
@@ -353,6 +464,7 @@ impl Module for CaptureModule {
     }
 
     fn activate(&self, cx: &mut App) {
+        store::init(cx);
         dev_open(cx);
     }
 
@@ -424,19 +536,27 @@ impl Module for CaptureModule {
         let Some(shot) = store::get(key, cx) else {
             return;
         };
-        match CapturedImage::load(&shot.path, shot.scale) {
-            Ok(img) => annotator::open(
-                img,
-                None,
-                Some(Saved {
-                    key: shot.key,
-                    path: shot.path,
-                    bytes: shot.bytes,
-                }),
-                cx,
-            ),
-            Err(e) => toast::show("image", "Could not open screenshot", e.0, 4, cx),
-        }
+        let path = shot.path.clone();
+        let read = cx
+            .background_executor()
+            .spawn(async move { CapturedImage::load(&path, shot.scale) });
+        cx.spawn(async move |cx| {
+            let result = read.await;
+            cx.update(|cx| match result {
+                Ok(img) => annotator::open(
+                    img,
+                    None,
+                    Some(Saved {
+                        key: shot.key,
+                        path: shot.path,
+                        bytes: shot.bytes,
+                    }),
+                    cx,
+                ),
+                Err(e) => toast::show("image", "Could not open screenshot", e.0, 4, cx),
+            })
+        })
+        .detach();
     }
 }
 
@@ -465,5 +585,79 @@ fn dev_open(cx: &mut App) {
             Err(e) => log::error!("KESTREL_OPEN pin: {e}"),
         },
         _ => log::warn!("KESTREL_OPEN: unknown capture hook {cmd}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::task::{Context, Waker};
+
+    fn block_on<F: Future>(f: F) -> F::Output {
+        let mut f = pin!(f);
+        let mut cx = Context::from_waker(Waker::noop());
+        loop {
+            if let Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+                return v;
+            }
+        }
+    }
+
+    #[test]
+    fn a_capture_that_never_answers_loses_to_the_timeout() {
+        // The SCK completion never fires: the sender stays alive, nothing is sent.
+        let (_tx, rx) = async_channel::bounded::<Result<u32, String>>(1);
+        let got = block_on(first(
+            async move { rx.recv().await.unwrap_or(Err("closed".into())) },
+            std::future::ready(Err("timed out".to_string())),
+        ));
+        assert_eq!(got, Err("timed out".into()));
+        assert_eq!(
+            block_on(first(std::future::ready(1), std::future::pending())),
+            1
+        );
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("kestrel-save-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    #[test]
+    fn saves_never_overwrite_and_resaves_are_atomic() {
+        let dir = tmp("collide");
+        let a = write_new(&dir, "Shot.png", b"one").unwrap();
+        let b = write_new(&dir, "Shot.png", b"two").unwrap();
+        let c = write_new(&dir, "Shot.png", b"three").unwrap();
+        assert_eq!(a.file_name().unwrap(), "Shot.png");
+        assert_eq!(b.file_name().unwrap(), "Shot-2.png");
+        assert_eq!(c.file_name().unwrap(), "Shot-3.png");
+        assert_eq!(std::fs::read(&a).unwrap(), b"one");
+        // Re-save in place; no temp files are left behind.
+        let (path, fallback) = save_file(b"new", Some(&a), &dir, "ignored.png").unwrap();
+        assert_eq!((path.as_path(), fallback), (a.as_path(), None));
+        assert_eq!(std::fs::read(&a).unwrap(), b"new");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_atomic_write_keeps_the_old_file() {
+        let dir = tmp("atomic");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.png");
+        std::fs::write(&file, b"good").unwrap();
+        // The target is a directory now: rename fails, the original content is intact.
+        let blocked = dir.join("sub");
+        std::fs::create_dir_all(blocked.join("x")).unwrap();
+        assert!(write_atomic(&blocked, b"bad").is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"good");
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            2,
+            "temp file left behind"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

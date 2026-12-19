@@ -1,13 +1,17 @@
 //! The annotation document: base image + an undoable list of operations, rendering of
 //! redactions (CPU pixelate) and export (pixelate → crop → vector shapes via the platform).
 //!
-//! The base bitmap is never mutated, so every step stays undoable and memory is
-//! base + one rendered copy (ADR-0028).
+//! The base bitmap is never mutated, so every step stays undoable. It lives in one
+//! buffer shared with the annotator's on-screen `RenderImage`; a second copy exists only
+//! while redactions are shown, and pixels are materialised as a `CapturedImage` only for
+//! export / OCR (ADR-0028, ADR-0044).
 
 use crate::geometry::{Rect, arrow};
+use gpui::RenderImage;
 use kestrel_platform::PlatformError;
 use kestrel_platform::capture::{CapturedImage, PixelRect, Rgba, Shape};
 use kestrel_ui::theme::capture as tokens;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
@@ -145,9 +149,60 @@ fn block_px(scale: f32) -> u32 {
     (tokens::PIXELATE_BLOCK * scale.max(1.)).round() as u32
 }
 
+/// The captured pixels, immutable and shared: cloning is cheap, and the same buffer is
+/// what GPUI draws when no redaction is in effect.
+#[derive(Clone)]
+pub struct Base {
+    pub width: u32,
+    pub height: u32,
+    pub scale: f32,
+    pixels: Arc<RenderImage>,
+}
+
+impl Base {
+    /// Moves `img`'s buffer (no copy).
+    pub fn new(img: CapturedImage) -> Self {
+        let (width, height, scale) = (img.width, img.height, img.scale);
+        match crate::overlay::render_image(img) {
+            Some(pixels) => Self {
+                width,
+                height,
+                scale,
+                pixels,
+            },
+            None => Self::empty(),
+        }
+    }
+
+    pub fn empty() -> Self {
+        let buf = image::RgbaImage::new(0, 0);
+        Self {
+            width: 0,
+            height: 0,
+            scale: 1.,
+            pixels: Arc::new(RenderImage::new(vec![image::Frame::new(buf)])),
+        }
+    }
+
+    /// BGRA, `width * 4` stride.
+    pub fn bgra(&self) -> &[u8] {
+        self.pixels.as_bytes(0).unwrap_or_default()
+    }
+
+    /// The shared on-screen image (same buffer).
+    pub fn render_image(&self) -> Arc<RenderImage> {
+        self.pixels.clone()
+    }
+
+    /// An owned copy, for export / OCR.
+    pub fn to_image(&self) -> CapturedImage {
+        CapturedImage::new(self.width, self.height, self.scale, self.bgra().to_vec())
+    }
+}
+
 #[derive(Clone)]
 pub struct Doc {
-    pub base: CapturedImage,
+    pub base: Base,
     ops: Vec<Op>,
     /// Number of ops in effect (ops after it are redo history).
     cursor: usize,
@@ -156,7 +211,7 @@ pub struct Doc {
 impl Doc {
     pub fn new(base: CapturedImage) -> Self {
         Self {
-            base,
+            base: Base::new(base),
             ops: Vec::new(),
             cursor: 0,
         }
@@ -230,7 +285,7 @@ impl Doc {
 
     /// Base image with redactions applied (full size; crop is a viewport).
     pub fn rendered(&self) -> CapturedImage {
-        let mut img = self.base.clone();
+        let mut img = self.base.to_image();
         let block = block_px(img.scale);
         for r in self.redaction_key() {
             pixelate(&mut img, r, block);
@@ -342,6 +397,26 @@ mod tests {
             4,
         );
         assert_eq!(img.bgra.len(), 5 * 3 * 4);
+    }
+
+    #[test]
+    fn base_shares_one_buffer_with_the_render_image() {
+        let img = checker(4, 2);
+        let pixels = img.bgra.clone();
+        let d = Doc::new(img);
+        let on_screen = d.base.render_image();
+        // Same allocation, not a copy.
+        assert!(std::ptr::eq(
+            d.base.bgra().as_ptr(),
+            on_screen.as_bytes(0).unwrap().as_ptr()
+        ));
+        let copy = d.clone();
+        assert!(std::ptr::eq(
+            copy.base.bgra().as_ptr(),
+            d.base.bgra().as_ptr()
+        ));
+        assert_eq!(d.base.to_image().bgra, pixels);
+        assert_eq!(d.rendered().bgra, pixels);
     }
 
     #[test]

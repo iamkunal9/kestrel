@@ -3,20 +3,24 @@
 //! probes for the adaptive poll, random bytes, and the history key in the Keychain.
 
 use super::imageio::*;
-use crate::PlatformError;
-use crate::clipboard::{Access, ImageData, Payload, Snapshot};
+use crate::clipboard::{Access, ImageData, KeychainError, Payload, Snapshot};
+use block2::RcBlock;
 use core_foundation::base::{CFType, CFTypeRef, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::data::{CFData, CFDataRef};
 use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
 use core_foundation::string::{CFString, CFStringRef};
 use objc2::rc::Retained;
-use objc2::runtime::{NSObjectProtocol, ProtocolObject};
-use objc2::sel;
-use objc2_app_kit::{NSPasteboard, NSPasteboardItem, NSPasteboardWriting};
-use objc2_foundation::{NSArray, NSData, NSString, NSURL};
-use std::ffi::c_void;
+use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject};
+use objc2::{msg_send, sel};
+use objc2_app_kit::{
+    NSPasteboard, NSPasteboardItem, NSPasteboardWriting, NSWorkspace,
+    NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidWakeNotification,
+    NSWorkspaceSessionDidBecomeActiveNotification,
+};
+use objc2_foundation::{NSArray, NSData, NSNotification, NSString, NSURL};
 use std::path::PathBuf;
+use std::ptr::NonNull;
 
 const PLAIN: &str = "public.utf8-plain-text";
 const RTF: &str = "public.rtf";
@@ -52,11 +56,58 @@ fn data(pb: &NSPasteboard, ty: &str, max: usize) -> Option<Vec<u8>> {
     (d.length() <= max).then(|| d.to_vec())
 }
 
-pub fn read(max_bytes: usize) -> Snapshot {
-    read_from(&NSPasteboard::generalPasteboard(), max_bytes)
+pub fn read(max_bytes: usize, max_text: usize) -> Snapshot {
+    read_from(&NSPasteboard::generalPasteboard(), max_bytes, max_text)
 }
 
-fn read_from(pb: &NSPasteboard, max_bytes: usize) -> Snapshot {
+/// Plain text of the pasteboard, without fetching any other representation's data.
+/// `None` unless every type on it is plain text or a marker (no rich text, images,
+/// files, concealed content), or the text is larger than `max_text`.
+pub fn plain_text(max_text: usize) -> Option<String> {
+    plain_text_from(&NSPasteboard::generalPasteboard(), max_text)
+}
+
+/// Types that carry only the plain text (or metadata about it).
+const PLAIN_TYPES: &[&str] = &[
+    PLAIN,
+    "NSStringPboardType",
+    "public.utf16-plain-text",
+    "public.utf16-external-plain-text",
+    "public.plain-text",
+    SOURCE,
+    super::input::TRANSIENT_TYPE,
+    super::input::KESTREL_TYPE,
+];
+
+fn plain_text_from(pb: &NSPasteboard, max_text: usize) -> Option<String> {
+    let types: Vec<String> = pb.types()?.iter().map(|t| t.to_string()).collect();
+    if !types.iter().any(|t| t == PLAIN) || types.iter().any(|t| !PLAIN_TYPES.contains(&t.as_str()))
+    {
+        return None;
+    }
+    text_of(pb, max_text).ok()
+}
+
+/// The UTF-8 plain text, length-checked before it is converted: `Err(len)` if too large.
+fn text_of(pb: &NSPasteboard, max_text: usize) -> Result<String, usize> {
+    let Some(d) = pb.dataForType(&ns(PLAIN)) else {
+        return Err(0);
+    };
+    let len = d.length();
+    if len > max_text {
+        return Err(len);
+    }
+    Ok(match String::from_utf8(d.to_vec()) {
+        Ok(s) => s,
+        // Not valid UTF-8 as stored: let AppKit convert it.
+        Err(_) => pb
+            .stringForType(&ns(PLAIN))
+            .map(|v| v.to_string())
+            .unwrap_or_default(),
+    })
+}
+
+fn read_from(pb: &NSPasteboard, max_bytes: usize, max_text: usize) -> Snapshot {
     let mut s = Snapshot {
         change_count: pb.changeCount(),
         ..Default::default()
@@ -78,13 +129,21 @@ fn read_from(pb: &NSPasteboard, max_bytes: usize) -> Snapshot {
             .filter(|v| !v.is_empty());
     }
     if has(PLAIN) {
-        s.text = pb.stringForType(&ns(PLAIN)).map(|v| v.to_string());
+        match text_of(pb, max_text) {
+            Ok(text) => s.text = Some(text),
+            Err(0) => {}
+            Err(len) => {
+                // Too large to record: skip the rich forms of the same text as well.
+                s.text_skipped = Some(len);
+                return s;
+            }
+        }
     }
     if has(RTF) {
-        s.rtf = data(pb, RTF, max_bytes);
+        s.rtf = data(pb, RTF, max_text);
     }
     if has(HTML) {
-        s.html = data(pb, HTML, max_bytes);
+        s.html = data(pb, HTML, max_text);
     }
     if has(FILE_URL)
         && let Some(items) = pb.pasteboardItems()
@@ -178,11 +237,6 @@ pub fn open_privacy_settings() {
 
 // ------------------------------------------------------------------ ImageIO
 
-#[link(name = "CoreFoundation", kind = "framework")]
-unsafe extern "C" {
-    fn CFRelease(cf: *const c_void);
-}
-
 /// Re-encode a TIFF (or any ImageIO-readable image) as PNG. Thread-safe.
 pub fn to_png(image: &[u8]) -> Option<Vec<u8>> {
     let input = CFData::from_buffer(image);
@@ -215,6 +269,11 @@ pub fn to_png(image: &[u8]) -> Option<Vec<u8>> {
         CFRelease(out);
         result
     }
+}
+
+/// Downscaled BGRA preview of an encoded image (longer side ≤ `max_px`). Thread-safe.
+pub fn thumbnail(image: &[u8], max_px: u32) -> Option<(u32, u32, Vec<u8>)> {
+    thumbnail_bgra(image, max_px).ok()
 }
 
 // ------------------------------------------------------------------ idle / lock
@@ -287,7 +346,7 @@ fn base_query(service: &str, account: &str) -> Vec<(CFType, CFType)> {
 
 /// Fetch the 32-byte key stored under `service`/`account`, creating a random one if
 /// none exists. Blocks (the system may show an access prompt): call off the main thread.
-pub fn keychain_key(service: &str, account: &str) -> Result<[u8; 32], PlatformError> {
+pub fn keychain_key(service: &str, account: &str) -> Result<[u8; 32], KeychainError> {
     let mut q = base_query(service, account);
     // SAFETY: framework constants; SecItemCopyMatching returns a +1 CFData on success.
     unsafe {
@@ -298,11 +357,13 @@ pub fn keychain_key(service: &str, account: &str) -> Result<[u8; 32], PlatformEr
         let status = SecItemCopyMatching(query.as_concrete_TypeRef(), &mut out);
         if status == 0 && !out.is_null() {
             let data = CFData::wrap_under_create_rule(out as CFDataRef);
-            return <[u8; 32]>::try_from(data.bytes())
-                .map_err(|_| PlatformError("keychain item has the wrong length".into()));
+            return <[u8; 32]>::try_from(data.bytes()).map_err(|_| KeychainError {
+                message: "keychain item has the wrong length".into(),
+                retryable: false,
+            });
         }
         if status != ERR_ITEM_NOT_FOUND {
-            return Err(PlatformError(format!("keychain read failed ({status})")));
+            return Err(keychain_error("keychain read failed", status));
         }
     }
     let mut key = [0u8; 32];
@@ -318,10 +379,24 @@ pub fn keychain_key(service: &str, account: &str) -> Result<[u8; 32], PlatformEr
         let dict = CFDictionary::from_CFType_pairs(&attrs);
         let status = SecItemAdd(dict.as_concrete_TypeRef(), std::ptr::null_mut());
         if status != 0 {
-            return Err(PlatformError(format!("keychain write failed ({status})")));
+            return Err(keychain_error("keychain write failed", status));
         }
     }
     Ok(key)
+}
+
+/// errSecInteractionNotAllowed (keychain locked, e.g. launched at login before unlock)
+/// and errSecUserCanceled (prompt dismissed) can succeed later; anything else will not.
+fn keychain_error(what: &str, status: i32) -> KeychainError {
+    const INTERACTION_NOT_ALLOWED: i32 = -25308;
+    const USER_CANCELED: i32 = -128;
+    let retryable = matches!(status, INTERACTION_NOT_ALLOWED | USER_CANCELED);
+    let message = match status {
+        INTERACTION_NOT_ALLOWED => "keychain is locked".to_owned(),
+        USER_CANCELED => "keychain access was cancelled".to_owned(),
+        _ => format!("{what} ({status})"),
+    };
+    KeychainError { message, retryable }
 }
 
 pub fn keychain_delete(service: &str, account: &str) {
@@ -329,6 +404,76 @@ pub fn keychain_delete(service: &str, account: &str) {
     // SAFETY: valid query dictionary.
     unsafe {
         SecItemDelete(q.as_concrete_TypeRef());
+    }
+}
+
+// ------------------------------------------------------------------ unlock / wake
+
+/// Sends `()` when the screen unlocks, the displays wake or the session becomes active
+/// again (fast user switching). Observers are removed on drop.
+pub struct SessionWatch {
+    workspace: Vec<Retained<AnyObject>>,
+    distributed: Vec<Retained<AnyObject>>,
+}
+
+impl SessionWatch {
+    pub fn start(events: async_channel::Sender<()>) -> Self {
+        let block = RcBlock::new(move |_: NonNull<NSNotification>| {
+            let _ = events.try_send(());
+        });
+        let center = NSWorkspace::sharedWorkspace().notificationCenter();
+        // SAFETY: framework constants; nil object/queue → the block runs on the posting
+        // (main) thread; the centre copies the block and returns an opaque token.
+        let workspace = unsafe {
+            [
+                NSWorkspaceScreensDidWakeNotification,
+                NSWorkspaceDidWakeNotification,
+                NSWorkspaceSessionDidBecomeActiveNotification,
+            ]
+            .into_iter()
+            .map(|name| {
+                msg_send![&center, addObserverForName: name, object: None::<&AnyObject>,
+                    queue: None::<&AnyObject>, usingBlock: &*block]
+            })
+            .collect()
+        };
+        let distributed = distributed_center()
+            .map(|dc| {
+                let name = ns("com.apple.screenIsUnlocked");
+                // SAFETY: same contract as above on NSDistributedNotificationCenter.
+                let token: Retained<AnyObject> = unsafe {
+                    msg_send![&dc, addObserverForName: &*name, object: None::<&AnyObject>,
+                        queue: None::<&AnyObject>, usingBlock: &*block]
+                };
+                vec![token]
+            })
+            .unwrap_or_default();
+        Self {
+            workspace,
+            distributed,
+        }
+    }
+}
+
+fn distributed_center() -> Option<Retained<AnyObject>> {
+    let cls = AnyClass::get(c"NSDistributedNotificationCenter")?;
+    // SAFETY: class method returning the shared centre.
+    unsafe { msg_send![cls, defaultCenter] }
+}
+
+impl Drop for SessionWatch {
+    fn drop(&mut self) {
+        let center = NSWorkspace::sharedWorkspace().notificationCenter();
+        for obs in self.workspace.drain(..) {
+            // SAFETY: obs is a token returned by addObserverForName:….
+            let _: () = unsafe { msg_send![&center, removeObserver: &*obs] };
+        }
+        if let Some(dc) = distributed_center() {
+            for obs in self.distributed.drain(..) {
+                // SAFETY: as above.
+                let _: () = unsafe { msg_send![&dc, removeObserver: &*obs] };
+            }
+        }
     }
 }
 
@@ -367,7 +512,7 @@ mod tests {
         let types: Vec<String> = pb.types().unwrap().iter().map(|t| t.to_string()).collect();
         assert!(types.iter().any(|t| t == CONCEALED_TYPE));
         // Our own write is never recorded.
-        assert!(read_from(&pb, 1 << 20).skip);
+        assert!(read_from(&pb, 1 << 20, 1 << 20).skip);
 
         // Content written by someone else is read in full.
         pb.clearContents();
@@ -378,11 +523,38 @@ mod tests {
         pb.writeObjects(&NSArray::from_retained_slice(&[
             ProtocolObject::from_retained(item),
         ]));
-        let snap = read_from(&pb, 1 << 20);
+        let snap = read_from(&pb, 1 << 20, 1 << 20);
         assert!(!snap.skip && !snap.concealed);
         assert_eq!(snap.text.as_deref(), Some("copied"));
         assert_eq!(snap.source_bundle_id.as_deref(), Some("com.example.app"));
         assert_eq!(snap.files, [PathBuf::from("/tmp/a b.txt")]);
+        // Not plain text only (a file URL): restore-after-paste must not use it.
+        assert_eq!(plain_text_from(&pb, 1 << 20), None);
+    }
+
+    #[test]
+    fn oversized_text_is_skipped_before_conversion() {
+        let pb = scratch();
+        pb.clearContents();
+        let item = NSPasteboardItem::new();
+        item.setString_forType(&ns("0123456789"), &ns(PLAIN));
+        item.setData_forType(&NSData::with_bytes(b"{\\rtf1 0123456789}"), &ns(RTF));
+        pb.writeObjects(&NSArray::from_retained_slice(&[
+            ProtocolObject::from_retained(item),
+        ]));
+        let snap = read_from(&pb, 1 << 20, 4);
+        assert_eq!(snap.text_skipped, Some(10));
+        assert_eq!((snap.text, snap.rtf), (None, None));
+        let snap = read_from(&pb, 1 << 20, 64);
+        assert_eq!(snap.text.as_deref(), Some("0123456789"));
+        assert!(snap.rtf.is_some());
+        // Rich text present: not plain.
+        assert_eq!(plain_text_from(&pb, 64), None);
+
+        pb.clearContents();
+        pb.setString_forType(&ns("just text"), &ns(PLAIN));
+        assert_eq!(plain_text_from(&pb, 64).as_deref(), Some("just text"));
+        assert_eq!(plain_text_from(&pb, 4), None);
     }
 
     #[test]
@@ -398,6 +570,12 @@ mod tests {
         let out = to_png(PNG_1X1).expect("ImageIO re-encodes PNG");
         assert_eq!(&out[1..4], b"PNG");
         assert!(to_png(b"not an image").is_none());
+        // Thumbnails are BGRA and never upscaled.
+        let (w, h, px) = thumbnail(PNG_1X1, 64).expect("thumbnail");
+        assert_eq!((w, h), (1, 1));
+        assert_eq!(px.len(), 4);
+        assert!(px[2] > 200 && px[0] < 60, "red in BGRA: {px:?}");
+        assert!(thumbnail(b"not an image", 64).is_none());
     }
 
     #[test]

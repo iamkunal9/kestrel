@@ -1,9 +1,10 @@
 //! Clipboard history (Flycut replacement, ADR-0018, ADR-0024).
 //!
 //! - **Watcher:** one adaptive GPUI timer reads only the pasteboard change count
-//!   (250 ms while a Kestrel window is open or right after a copy, 500 ms normally,
-//!   1.5 s after a minute without input, 5 s while the screen is locked). Content is
-//!   read only when the count changes.
+//!   (250 ms while the popover or quick paste is open or right after a copy, 500 ms
+//!   normally, 1.5 s after a minute without input). It stops while recording is paused
+//!   or the screen is locked and restarts on resume / unlock / wake. Content is read
+//!   only when the count changes, and processed off the main thread.
 //! - **History:** `store::History` (ring + pins + byte budget), classified and
 //!   searchable; concealed clips stay in RAM and expire after 60 s.
 //! - **Persistence:** encrypted append-only log + encrypted blobs under the data dir,
@@ -18,11 +19,11 @@ mod store;
 mod urlclean;
 mod view;
 
-use gpui::{AnyElement, App, Global, SharedString, Task, Window};
+use gpui::{AnyElement, AnyWindowHandle, App, Global, SharedString, Task, Window};
 use kestrel_core::{FeedItem, FeedKind};
 use kestrel_module_api::shell;
 use kestrel_module_api::{Command, Hotkey, Module, Permission, settings, update_settings};
-use kestrel_platform::clipboard::{self as pb, Access, Payload};
+use kestrel_platform::clipboard::{self as pb, Access, KeychainError, Payload};
 use persist::{Crypto, Rec};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -39,6 +40,11 @@ const KEYCHAIN_ACCOUNT: &str = "history-key";
 /// Text above this stays in RAM only as a prefix; the full body goes to a blob.
 const INLINE_CAP: usize = 16 * 1024;
 const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+/// Text (and the RTF/HTML read as its fallback) above this is not recorded (ADR-0043).
+const MAX_TEXT_BYTES: usize = 8 * 1024 * 1024;
+/// Keychain retries after a locked keychain / dismissed prompt; later attempts happen
+/// when the popover opens or from the Retry button.
+const KEY_RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(30)];
 const MAX_RICH_BYTES: usize = 2 * 1024 * 1024;
 const CONCEALED_TTL_SECS: i64 = 60;
 
@@ -146,6 +152,14 @@ enum Op {
 struct ClipState {
     history: History,
     storage: Storage,
+    /// The key failure may clear up (keychain locked, prompt dismissed): retry offered.
+    retryable: bool,
+    /// A key + log load is running.
+    loading: bool,
+    /// Automatic retries used (see `KEY_RETRY_DELAYS`).
+    key_retries: usize,
+    /// The one extra retry on the next popover open has been used.
+    popover_retry_used: bool,
     crypto: Option<Arc<Crypto>>,
     blob_dir: PathBuf,
     writer: Option<async_channel::Sender<Op>>,
@@ -157,7 +171,12 @@ struct ClipState {
     access: Access,
     /// Transient message for the quick-paste footer / settings ("Pinned slots full").
     notice: Option<SharedString>,
+    /// The popover window the card was last drawn in (hot polling while it is open).
+    popover: Option<AnyWindowHandle>,
+    /// The watcher loop is running (it stops itself while paused or locked).
+    watching: bool,
     _watcher: Option<Task<()>>,
+    _session: Option<(pb::SessionWatch, Task<()>)>,
 }
 
 impl Global for ClipState {}
@@ -194,6 +213,8 @@ pub struct Overview {
     pub pinned: usize,
     pub bytes: usize,
     pub storage: Storage,
+    /// RAM-only because of a keychain state that may clear up: offer "Retry".
+    pub retryable: bool,
     pub paused: bool,
     pub access: Access,
     pub notice: Option<SharedString>,
@@ -206,6 +227,7 @@ pub fn overview(cx: &App) -> Overview {
             pinned: s.history.pinned_count(),
             bytes: s.history.bytes(),
             storage: s.storage.clone(),
+            retryable: s.retryable && !s.loading,
             paused: s.paused,
             access: s.access,
             notice: s.notice.clone(),
@@ -215,6 +237,7 @@ pub fn overview(cx: &App) -> Overview {
             pinned: 0,
             bytes: 0,
             storage: Storage::Loading,
+            retryable: false,
             paused: false,
             access: Access::Unsupported,
             notice: None,
@@ -251,6 +274,10 @@ fn start(cx: &mut App) {
     cx.set_global(ClipState {
         history: History::new(s.limits()),
         storage: Storage::Loading,
+        retryable: false,
+        loading: false,
+        key_retries: 0,
+        popover_retry_used: false,
         crypto: None,
         blob_dir: dir.join("clips"),
         writer: None,
@@ -261,58 +288,124 @@ fn start(cx: &mut App) {
         paused: false,
         access: pb::access(),
         notice: None,
+        popover: None,
+        watching: false,
         _watcher: None,
+        _session: None,
     });
     if state(cx).is_some_and(|s| s.access == Access::AlwaysDeny) {
         log::warn!("clipboard: pasteboard access is denied in Privacy & Security");
     }
-
-    // Key + log load off the main thread: the Keychain may block on a prompt.
-    let load = cx.background_executor().spawn(async move {
-        let key = if std::env::var_os("KESTREL_NO_KEYCHAIN").is_some() {
-            Err("KESTREL_NO_KEYCHAIN is set".to_string())
-        } else {
-            pb::keychain_key(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT).map_err(|e| e.to_string())
-        };
-        match key {
-            Ok(k) => {
-                let crypto = Arc::new(Crypto::new(&k));
-                let mut store = persist::Store::new(dir, crypto.clone());
-                let started = Instant::now();
-                let clips = store.load();
-                log::info!(
-                    "clipboard: loaded {} clips in {:.1?}",
-                    clips.len(),
-                    started.elapsed()
-                );
-                Ok((crypto, store, clips))
-            }
-            Err(e) => Err(e),
+    // Restart the watcher when the screen unlocks or the Mac wakes (it stops while
+    // locked instead of polling).
+    let (tx, rx) = async_channel::unbounded::<()>();
+    let session = pb::SessionWatch::start(tx);
+    let resume = cx.spawn(async move |cx| {
+        while rx.recv().await.is_ok() {
+            cx.update(ensure_watcher);
         }
     });
+    if let Some(st) = cx.try_global_mut::<ClipState>() {
+        st._session = Some((session, resume));
+    }
+    load_storage(cx);
+    ensure_watcher(cx);
+}
+
+/// Start the adaptive watcher loop unless it is already running.
+fn ensure_watcher(cx: &mut App) {
+    let Some(st) = cx.try_global_mut::<ClipState>() else {
+        return;
+    };
+    if st.watching {
+        return;
+    }
+    st.watching = true;
     let task = cx.spawn(async move |cx| {
-        let loaded = load.await;
-        cx.update(|cx| finish_loading(loaded, cx));
-        // Adaptive watcher loop.
-        loop {
-            let next = cx.update(tick);
+        while let Some(next) = cx.update(tick) {
             cx.background_executor().timer(next).await;
         }
     });
-    if let Some(s) = cx.try_global_mut::<ClipState>() {
-        s._watcher = Some(task);
+    if let Some(st) = cx.try_global_mut::<ClipState>() {
+        st._watcher = Some(task);
     }
 }
 
-fn finish_loading(loaded: Result<(Arc<Crypto>, persist::Store, Vec<Clip>), String>, cx: &mut App) {
-    let settings = clip_settings(cx);
-    if !cx.has_global::<ClipState>() {
+type Loaded = Result<(Arc<Crypto>, persist::Store, Vec<Clip>), KeychainError>;
+
+/// Key + log load off the main thread: the Keychain may block on a prompt.
+fn load_storage(cx: &mut App) {
+    let Some(st) = cx.try_global_mut::<ClipState>() else {
+        return;
+    };
+    if st.loading || st.storage == Storage::Encrypted {
         return;
     }
+    st.loading = true;
+    let dir = kestrel_platform::data_dir();
+    let load = cx.background_executor().spawn(async move {
+        let key = if std::env::var_os("KESTREL_NO_KEYCHAIN").is_some() {
+            Err(KeychainError {
+                message: "KESTREL_NO_KEYCHAIN is set".into(),
+                retryable: false,
+            })
+        } else {
+            pb::keychain_key(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
+        };
+        key.map(|k| {
+            let crypto = Arc::new(Crypto::new(&k));
+            let mut store = persist::Store::new(dir, crypto.clone());
+            let started = Instant::now();
+            let clips = store.load();
+            log::info!(
+                "clipboard: loaded {} clips in {:.1?}",
+                clips.len(),
+                started.elapsed()
+            );
+            (crypto, store, clips)
+        })
+    });
+    cx.spawn(async move |cx| {
+        let loaded = load.await;
+        cx.update(|cx| finish_loading(loaded, cx));
+    })
+    .detach();
+}
+
+/// Try the Keychain again now (Retry button, popover open) if the last failure may
+/// have cleared up.
+pub fn retry_storage(cx: &mut App) {
+    if state(cx).is_some_and(|s| s.retryable && matches!(s.storage, Storage::MemoryOnly(_))) {
+        load_storage(cx);
+        cx.refresh_windows();
+    }
+}
+
+/// Clips recorded in RAM while the key was unavailable, appended after the loaded ones
+/// with fresh ids (skipping content the log already has).
+fn merge_ram_clips(mut loaded: Vec<Clip>, ram: Vec<Clip>) -> Vec<Clip> {
+    let mut next = loaded.iter().map(|c| c.id + 1).max().unwrap_or(1);
+    for mut c in ram {
+        if loaded.iter().any(|l| l.hash == c.hash && l.kind == c.kind) {
+            continue;
+        }
+        c.id = next;
+        next += 1;
+        loaded.push(c);
+    }
+    loaded
+}
+
+fn finish_loading(loaded: Loaded, cx: &mut App) {
+    let settings = clip_settings(cx);
+    let Some(st) = cx.try_global_mut::<ClipState>() else {
+        return;
+    };
+    st.loading = false;
     match loaded {
         Ok((crypto, mut store, clips)) => {
-            let st = cx.global_mut::<ClipState>();
-            st.history.restore(clips);
+            let ram: Vec<Clip> = st.history.iter().cloned().collect();
+            st.history.restore(merge_ram_clips(clips, ram));
             st.history
                 .prune(now(), settings.retention_secs(), CONCEALED_TTL_SECS);
             let (tx, rx) = async_channel::unbounded::<Op>();
@@ -327,14 +420,47 @@ fn finish_loading(loaded: Result<(Arc<Crypto>, persist::Store, Vec<Clip>), Strin
             st.crypto = Some(crypto);
             st.writer = Some(tx);
             st.storage = Storage::Encrypted;
+            st.retryable = false;
             compact(cx);
         }
-        Err(reason) => {
-            log::warn!("clipboard: history is RAM-only ({reason})");
-            cx.global_mut::<ClipState>().storage = Storage::MemoryOnly(reason);
+        Err(e) => {
+            log::warn!("clipboard: history is RAM-only ({e})");
+            st.storage = Storage::MemoryOnly(e.message);
+            st.retryable = e.retryable;
+            if e.retryable && st.key_retries < KEY_RETRY_DELAYS.len() {
+                let delay = KEY_RETRY_DELAYS[st.key_retries];
+                st.key_retries += 1;
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(delay).await;
+                    cx.update(retry_storage);
+                })
+                .detach();
+            }
         }
     }
     cx.refresh_windows();
+}
+
+/// Called when the card is drawn: the first draw in a new popover window counts as the
+/// popover opening (hot polling, keychain retry).
+pub(crate) fn note_popover(window: &Window, cx: &mut App) {
+    let handle = window.window_handle();
+    let Some(st) = cx.try_global_mut::<ClipState>() else {
+        return;
+    };
+    if st.popover == Some(handle) {
+        return;
+    }
+    st.popover = Some(handle);
+    // After the timed retries, try the Keychain once more when the user is back.
+    let retry = st.key_retries >= KEY_RETRY_DELAYS.len() && !st.popover_retry_used;
+    if retry {
+        st.popover_retry_used = true;
+    }
+    ensure_watcher(cx);
+    if retry {
+        retry_storage(cx);
+    }
 }
 
 fn apply_op(store: &mut persist::Store, op: Op) {
@@ -449,11 +575,13 @@ fn apply_settings(before: &ClipboardSettings, after: &ClipboardSettings, cx: &mu
 
 // ------------------------------------------------------------------ watcher
 
-fn tick(cx: &mut App) -> Duration {
-    let windows_open = !cx.windows().is_empty();
-    let Some(st) = cx.try_global_mut::<ClipState>() else {
-        return Duration::from_secs(5);
-    };
+/// One watcher step; `None` stops the loop (paused or locked; see `ensure_watcher`).
+fn tick(cx: &mut App) -> Option<Duration> {
+    let hot_window = quick::is_visible(cx)
+        || state(cx)
+            .and_then(|s| s.popover)
+            .is_some_and(|p| cx.windows().contains(&p));
+    let st = cx.try_global_mut::<ClipState>()?;
     // Expiry: concealed clips need second precision, retention only minutes.
     if st.last_prune.elapsed().as_secs() >= 60 || st.history.iter().any(|c| c.concealed) {
         st.last_prune = Instant::now();
@@ -468,31 +596,48 @@ fn tick(cx: &mut App) -> Duration {
         }
     }
     let st = cx.global_mut::<ClipState>();
+    if !hot_window {
+        st.popover = None;
+    }
+    // Concealed clips must still expire on time while the loop would otherwise stop.
+    let concealed = st.history.iter().any(|c| c.concealed);
+    let stop = |st: &mut ClipState| {
+        if concealed {
+            Some(Duration::from_secs(5))
+        } else {
+            st.watching = false;
+            None
+        }
+    };
+    if st.paused {
+        return stop(st);
+    }
     if st.access == Access::AlwaysDeny {
+        // No notification exists for this privacy setting.
         st.access = pb::access();
-        return Duration::from_secs(5);
+        return Some(Duration::from_secs(5));
     }
     let count = pb::change_count();
     if count != st.last_change {
         st.last_change = count;
-        if !st.paused && st.storage != Storage::Loading {
+        if st.storage != Storage::Loading {
             st.last_copy = Some(Instant::now());
             on_change(cx);
         }
     }
-    let st = cx.global::<ClipState>();
-    let hot = windows_open || st.last_copy.is_some_and(|t| t.elapsed().as_secs() < 3);
-    if hot {
+    let st = cx.global_mut::<ClipState>();
+    let hot = hot_window || st.last_copy.is_some_and(|t| t.elapsed().as_secs() < 3);
+    Some(if hot {
         Duration::from_millis(250)
     } else if pb::input_idle_seconds() > 60.0 {
         if pb::screen_locked() {
-            Duration::from_secs(5)
-        } else {
-            Duration::from_millis(1500)
+            // Resumed by the unlock / wake observers.
+            return stop(st);
         }
+        Duration::from_millis(1500)
     } else {
         Duration::from_millis(500)
-    }
+    })
 }
 
 /// Which app the copy came from: the declared source, else the frontmost app (or the
@@ -513,7 +658,7 @@ fn source_app(declared: Option<String>, cx: &App) -> (String, String) {
 }
 
 fn on_change(cx: &mut App) {
-    let snap = pb::read(MAX_IMAGE_BYTES);
+    let snap = pb::read(MAX_IMAGE_BYTES, MAX_TEXT_BYTES);
     if snap.skip {
         return;
     }
@@ -534,7 +679,6 @@ fn on_change(cx: &mut App) {
         concealed,
         ..Default::default()
     };
-    let mut blobs: Vec<(String, Vec<u8>)> = Vec::new();
 
     if !snap.files.is_empty() {
         let text = snap
@@ -547,54 +691,34 @@ fn on_change(cx: &mut App) {
         new.hash = store::hash_bytes(&[b"files", text.as_bytes()]);
         new.byte_len = text.len() as u64;
         new.text = text;
-    } else if let Some(mut text) = snap
-        .text
-        .clone()
-        .or_else(|| {
-            snap.rtf
-                .as_deref()
-                .map(|r| classify::rtf_to_plain(&String::from_utf8_lossy(r)))
-        })
-        .or_else(|| {
-            snap.html
-                .as_deref()
-                .map(|h| classify::html_to_plain(&String::from_utf8_lossy(h)))
-        })
-        .filter(|t| !t.trim().is_empty())
-    {
-        let kind = classify::classify(&text, &new.app_id);
-        if kind == Kind::Link
-            && settings.strip_tracking
-            && let Some(clean) = urlclean::strip_tracking(&text)
-        {
-            text = clean;
-        }
-        new.kind = Some(kind);
-        new.hash = store::hash_bytes(&[text.as_bytes()]);
-        new.byte_len = text.len() as u64;
-        if crypto.is_some() && !concealed {
-            let rich = snap
-                .rtf
-                .clone()
-                .map(|b| (store::Rich::Rtf, b))
-                .or_else(|| snap.html.clone().map(|b| (store::Rich::Html, b)))
-                .filter(|(_, b)| b.len() <= MAX_RICH_BYTES);
-            if let Some((r, bytes)) = rich {
-                new.rich = Some(r);
-                blobs.push((persist::blob_name(new.hash, r.ext()), bytes));
+        insert(new, Vec::new(), cx);
+    } else if snap.text.is_some() || snap.rtf.is_some() || snap.html.is_some() {
+        // Convert / classify / hash / prepare blobs off the main thread.
+        let input = TextInput {
+            text: snap.text,
+            rtf: snap.rtf,
+            html: snap.html,
+            app_id: new.app_id.clone(),
+            strip_tracking: settings.strip_tracking,
+            persist: crypto.is_some() && !concealed,
+        };
+        let task = cx
+            .background_executor()
+            .spawn(async move { prepare_text(input) });
+        cx.spawn(async move |cx| {
+            if let Some(p) = task.await {
+                cx.update(|cx| {
+                    new.kind = Some(p.kind);
+                    new.hash = p.hash;
+                    new.byte_len = p.byte_len;
+                    new.rich = p.rich;
+                    new.truncated = p.truncated;
+                    new.text = p.text;
+                    insert(new, p.blobs, cx);
+                });
             }
-            if text.len() > INLINE_CAP {
-                blobs.push((
-                    persist::blob_name(new.hash, "txt"),
-                    text.clone().into_bytes(),
-                ));
-                new.truncated = store::truncate_inline(&mut text, INLINE_CAP);
-            }
-        } else {
-            // No key: keep only the inline prefix (nothing may touch the disk).
-            store::truncate_inline(&mut text, INLINE_CAP);
-        }
-        new.text = text;
+        })
+        .detach();
     } else if let Some(image) = snap.image {
         if crypto.is_none() || concealed {
             log::info!("clipboard: image not recorded (needs encrypted storage)");
@@ -622,11 +746,109 @@ fn on_change(cx: &mut App) {
             }
         })
         .detach();
-        return;
-    } else {
-        return;
+    } else if let Some(len) = snap.text_skipped {
+        log::info!("clipboard: {len} bytes of text not recorded (over the size limit)");
+        set_notice(
+            cx,
+            format!(
+                "Copied text not recorded: {} is over the {} limit",
+                kestrel_core::format::megabytes(len as u64),
+                kestrel_core::format::megabytes(MAX_TEXT_BYTES as u64)
+            ),
+        );
     }
-    insert(new, blobs, cx);
+}
+
+/// Pasteboard text forms, moved to a background task.
+struct TextInput {
+    text: Option<String>,
+    rtf: Option<Vec<u8>>,
+    html: Option<Vec<u8>>,
+    app_id: String,
+    strip_tracking: bool,
+    /// Encrypted storage is available and the clip is not concealed: oversized text and
+    /// rich text go to blobs. Otherwise only the inline prefix is kept.
+    persist: bool,
+}
+
+/// What `prepare_text` produces for `insert`.
+#[derive(Debug, PartialEq)]
+struct PreparedText {
+    kind: Kind,
+    text: String,
+    hash: u64,
+    byte_len: u64,
+    rich: Option<store::Rich>,
+    truncated: bool,
+    blobs: Vec<(String, Vec<u8>)>,
+}
+
+/// Plain text (or RTF/HTML converted to it), classified, tracking-stripped, hashed and
+/// split into the inline prefix + blobs. Pure; runs on the background executor.
+fn prepare_text(input: TextInput) -> Option<PreparedText> {
+    let TextInput {
+        text,
+        rtf,
+        html,
+        app_id,
+        strip_tracking,
+        persist,
+    } = input;
+    let mut text = text
+        .or_else(|| {
+            rtf.as_deref()
+                .map(|r| classify::rtf_to_plain(&String::from_utf8_lossy(r)))
+        })
+        .or_else(|| {
+            html.as_deref()
+                .map(|h| classify::html_to_plain(&String::from_utf8_lossy(h)))
+        })
+        .filter(|t| !t.trim().is_empty())?;
+    let kind = classify::classify(&text, &app_id);
+    if kind == Kind::Link
+        && strip_tracking
+        && let Some(clean) = urlclean::strip_tracking(&text)
+    {
+        text = clean;
+    }
+    let hash = store::hash_bytes(&[text.as_bytes()]);
+    let byte_len = text.len() as u64;
+    let mut rich = None;
+    let mut truncated = false;
+    let mut blobs = Vec::new();
+    if persist {
+        let rich_bytes = rtf
+            .map(|b| (store::Rich::Rtf, b))
+            .or_else(|| html.map(|b| (store::Rich::Html, b)))
+            .filter(|(_, b)| b.len() <= MAX_RICH_BYTES);
+        if let Some((r, bytes)) = rich_bytes {
+            rich = Some(r);
+            blobs.push((persist::blob_name(hash, r.ext()), bytes));
+        }
+        if text.len() > INLINE_CAP {
+            // The full body moves into the blob; only the prefix is copied.
+            let mut end = INLINE_CAP;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            let inline = text[..end].to_owned();
+            truncated = true;
+            blobs.push((persist::blob_name(hash, "txt"), text.into_bytes()));
+            text = inline;
+        }
+    } else {
+        // No key: keep only the inline prefix (nothing may touch the disk).
+        store::truncate_inline(&mut text, INLINE_CAP);
+    }
+    Some(PreparedText {
+        kind,
+        text,
+        hash,
+        byte_len,
+        rich,
+        truncated,
+        blobs,
+    })
 }
 
 fn png_size(png: &[u8]) -> Option<(u32, u32)> {
@@ -711,12 +933,18 @@ fn content(clip: &Clip, plain: bool, cx: &App) -> Option<Content> {
     Some(c)
 }
 
-/// PNG bytes of an image clip (for the preview pane).
-pub fn image_bytes(id: ClipId, cx: &App) -> Option<Vec<u8>> {
-    let clip = get(id, cx)?;
-    (clip.kind == Kind::Image)
-        .then(|| content(&clip, true, cx).and_then(|c| c.png))
-        .flatten()
+/// Reader for an image clip's PNG (for the preview pane): the returned closure reads and
+/// decrypts the blob and is meant to run off the main thread.
+pub(crate) fn image_loader(
+    id: ClipId,
+    cx: &App,
+) -> Option<impl FnOnce() -> Option<Vec<u8>> + Send + 'static> {
+    let clip = get(id, cx).filter(|c| c.kind == Kind::Image)?;
+    let st = state(cx)?;
+    let crypto = st.crypto.clone()?;
+    let dir = st.blob_dir.clone();
+    let name = persist::blob_name(clip.hash, "png");
+    Some(move || persist::read_blob(&dir, &crypto, &name))
 }
 
 fn write_content(c: &Content) -> isize {
@@ -878,6 +1106,9 @@ pub fn set_paused(paused: bool, cx: &mut App) {
         // Whatever is copied while paused is never recorded later.
         st.last_change = pb::change_count();
     }
+    if !paused {
+        ensure_watcher(cx);
+    }
     cx.refresh_windows();
 }
 
@@ -954,7 +1185,7 @@ pub fn size_label(clip: &Clip) -> String {
         Kind::Files => format!("{} items", clip.text.lines().count()),
         // Oversized text: the inline prefix is not the real length.
         _ if clip.byte_len > clip.text.len() as u64 => bytes(clip.byte_len),
-        _ => format!("{} chars", clip.text.chars().count()),
+        _ => format!("{} chars", clip.char_count()),
     }
 }
 
@@ -1135,6 +1366,78 @@ mod tests {
         assert_eq!(png_size(b"nope"), None);
     }
 
+    fn input(text: Option<&str>, persist: bool) -> TextInput {
+        TextInput {
+            text: text.map(str::to_owned),
+            rtf: None,
+            html: None,
+            app_id: String::new(),
+            strip_tracking: true,
+            persist,
+        }
+    }
+
+    #[test]
+    fn prepare_text_splits_large_text_into_prefix_and_blob() {
+        let big = "é".repeat(INLINE_CAP); // 2 bytes each: twice the cap
+        let p = prepare_text(input(Some(&big), true)).unwrap();
+        assert!(p.truncated);
+        assert!(p.text.len() <= INLINE_CAP && big.starts_with(&p.text));
+        assert_eq!(p.byte_len, big.len() as u64);
+        assert_eq!(p.blobs.len(), 1);
+        assert_eq!(p.blobs[0].1, big.as_bytes());
+        // Without storage only the prefix survives and nothing is queued for disk.
+        let p = prepare_text(input(Some(&big), false)).unwrap();
+        assert!(p.blobs.is_empty() && p.text.len() <= INLINE_CAP);
+    }
+
+    #[test]
+    fn prepare_text_falls_back_to_rich_forms_and_strips_tracking() {
+        let mut i = input(None, true);
+        i.rtf = Some(br"{\rtf1 caf\u233? ok}".to_vec());
+        let p = prepare_text(i).unwrap();
+        assert_eq!(
+            (p.text.as_str(), p.rich),
+            ("café ok", Some(store::Rich::Rtf))
+        );
+        let p = prepare_text(input(Some("https://x.y/a?utm_source=z&id=1"), true)).unwrap();
+        assert_eq!(
+            (p.kind, p.text.as_str()),
+            (Kind::Link, "https://x.y/a?id=1")
+        );
+        assert!(prepare_text(input(Some("  \n "), true)).is_none());
+    }
+
+    #[test]
+    fn ram_clips_merge_after_loaded_ones() {
+        let clip = |id, text: &str| Clip {
+            id,
+            hash: store::hash_bytes(&[text.as_bytes()]),
+            created: 0,
+            last_used: 0,
+            kind: Kind::Text,
+            pinned: false,
+            concealed: false,
+            truncated: false,
+            rich: None,
+            size: None,
+            byte_len: 0,
+            app_id: "".into(),
+            app_name: "".into(),
+            text: text.into(),
+            chars: 0,
+        };
+        let merged = merge_ram_clips(
+            vec![clip(4, "disk"), clip(9, "both")],
+            vec![clip(1, "ram"), clip(2, "both")],
+        );
+        let ids: Vec<_> = merged.iter().map(|c| (c.id, c.text.to_string())).collect();
+        assert_eq!(
+            ids,
+            [(4, "disk".into()), (9, "both".into()), (10, "ram".into())]
+        );
+    }
+
     #[test]
     fn titles() {
         let mut c = Clip {
@@ -1152,6 +1455,7 @@ mod tests {
             app_id: "".into(),
             app_name: "".into(),
             text: "/a/b/one.txt\n/a/two.txt".into(),
+            chars: 0,
         };
         assert_eq!(title(&c), "one.txt +1");
         c.kind = Kind::Text;

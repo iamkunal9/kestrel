@@ -29,7 +29,22 @@ pub fn display_under_cursor() -> Option<u32> {
     None
 }
 pub fn copy_png(_: &[u8], _: bool) {}
-pub fn trim_memory() {}
+pub fn kill_helper(pid: u32, group: bool) {
+    #[cfg(unix)]
+    {
+        let target = if group {
+            -(pid as libc::pid_t)
+        } else {
+            pid as libc::pid_t
+        };
+        // SAFETY: plain syscall; a negative pid addresses the process group.
+        unsafe {
+            libc::kill(target, libc::SIGKILL);
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (pid, group);
+}
 pub fn recognize_text(
     _: &[u8],
     _: OcrLevel,

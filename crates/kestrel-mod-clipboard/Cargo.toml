@@ -17,6 +17,9 @@ serde.workspace = true
 serde_json.workspace = true
 async-channel.workspace = true
 chacha20poly1305.workspace = true
+# Already in GPUI's dependency tree (ADR-0003, ADR-0043): no binary-size cost. Needed to
+# build a `RenderImage` for the quick-paste thumbnail.
+image = { version = "0.25", default-features = false }
 
 [lints]
 workspace = true

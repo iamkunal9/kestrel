@@ -122,7 +122,7 @@ impl Annotator {
         cx.observe_window_appearance(window, |_, _, cx| Theme::refresh(cx))
             .detach();
         let doc = Doc::new(img);
-        let image = render_image(doc.base.clone());
+        let image = Some(doc.base.render_image());
         let mut this = Self {
             focus,
             doc,
@@ -180,7 +180,7 @@ impl Annotator {
         let task = cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { ocr::recognize(&img, true) })
+                .spawn(async move { ocr::recognize(&img.to_image(), true) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.pii = Pii::Done;
@@ -304,7 +304,7 @@ impl Annotator {
         }
     }
 
-    fn close(&mut self, window: &mut Window, cx: &mut App) {
+    fn close(&mut self, window: &mut Window, _cx: &mut App) {
         if let Some(img) = self.image.take() {
             let _ = window.drop_image(img);
         }
@@ -312,7 +312,6 @@ impl Annotator {
         self.doc = Doc::new(CapturedImage::new(0, 0, 1., Vec::new()));
         self.render_key.clear();
         window.remove_window();
-        crate::trim_soon(cx);
     }
 
     /// Re-render the bitmap only when the set of redactions changed.
@@ -324,7 +323,12 @@ impl Annotator {
         if let Some(old) = self.image.take() {
             let _ = window.drop_image(old);
         }
-        self.image = render_image(self.doc.rendered());
+        // No redactions: draw the base buffer itself instead of a copy of it.
+        self.image = if key.is_empty() {
+            Some(self.doc.base.render_image())
+        } else {
+            render_image(self.doc.rendered())
+        };
         self.render_key = key;
     }
 

@@ -2,13 +2,13 @@
 //! list + preview, keyboard-first. Created on open, destroyed on close (ADR-0012).
 
 use crate::{
-    Clip, ClipId, Filter, Kind, TryGlobalMut, at, clip_settings, delete, icon_for, image_bytes,
+    Clip, ClipId, Filter, Kind, TryGlobalMut, at, clip_settings, delete, icon_for, image_loader,
     kind_label, overview, paste, search, shortcut_label, size_label, title, toggle_pin,
 };
 use gpui::{
     App, AppContext, Bounds, Context, FocusHandle, Focusable, Global, InteractiveElement,
-    IntoElement, KeyDownEvent, ObjectFit, ParentElement, Render, ScrollHandle,
-    StatefulInteractiveElement, Styled, StyledImage, Window, WindowBackgroundAppearance,
+    IntoElement, KeyDownEvent, ObjectFit, ParentElement, Render, RenderImage, ScrollHandle,
+    StatefulInteractiveElement, Styled, StyledImage, Task, Window, WindowBackgroundAppearance,
     WindowBounds, WindowHandle, WindowKind, WindowOptions, div, img, prelude::FluentBuilder, px,
     size,
 };
@@ -29,6 +29,8 @@ const MAX_ROWS: usize = 100;
 /// Characters of text shown in the preview pane.
 const PREVIEW_CHARS: usize = 4000;
 const INSTANT_KEYS: usize = 5;
+/// Longest side, in pixels, of the decoded image preview (the pane is ~460×400 pt).
+const PREVIEW_MAX_PX: u32 = 1024;
 
 #[derive(Default)]
 struct QuickState(Option<WindowHandle<QuickPaste>>);
@@ -43,6 +45,13 @@ pub fn toggle(cx: &mut App) {
     }
 }
 
+/// The panel's window exists (for the clipboard watcher's hot interval).
+pub(crate) fn is_visible(cx: &App) -> bool {
+    cx.try_global::<QuickState>()
+        .and_then(|s| s.0)
+        .is_some_and(|h| cx.windows().contains(&h.into()))
+}
+
 fn is_open(cx: &mut App) -> bool {
     let Some(handle) = cx.default_global::<QuickState>().0 else {
         return false;
@@ -52,7 +61,10 @@ fn is_open(cx: &mut App) -> bool {
 
 pub fn close(cx: &mut App) {
     if let Some(handle) = cx.try_global_mut::<QuickState>().and_then(|s| s.0.take()) {
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
+        let _ = handle.update(cx, |this, window, _| {
+            this.release_preview(window);
+            window.remove_window()
+        });
     }
 }
 
@@ -62,6 +74,8 @@ pub fn open(cx: &mut App) {
     }
     shell::remember_frontmost(cx);
     shell::close_popover(cx);
+    // The watcher may be stopped (screen was locked): poll fast while the panel is up.
+    crate::ensure_watcher(cx);
     let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -94,18 +108,38 @@ pub struct QuickPaste {
     filter: Filter,
     selected: usize,
     scroll: ScrollHandle,
-    preview: Option<(ClipId, Arc<gpui::Image>)>,
+    preview: Preview,
+}
+
+/// The selected image clip's preview: a downscaled BGRA thumbnail decoded off the main
+/// thread and drawn as a `RenderImage`, so it never enters GPUI's asset cache (which is
+/// never evicted) and its texture is dropped when replaced or closed.
+enum Preview {
+    None,
+    Loading(ClipId, #[allow(dead_code)] Task<()>),
+    Ready(ClipId, Arc<RenderImage>),
+    Missing(ClipId),
+}
+
+impl Preview {
+    fn id(&self) -> Option<ClipId> {
+        match self {
+            Preview::None => None,
+            Preview::Loading(id, _) | Preview::Ready(id, _) | Preview::Missing(id) => Some(*id),
+        }
+    }
 }
 
 impl QuickPaste {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        cx.observe_window_activation(window, |_, window, cx| {
+        cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 if let Some(s) = cx.try_global_mut::<QuickState>() {
                     s.0 = None;
                 }
+                this.release_preview(window);
                 window.remove_window();
             }
         })
@@ -118,8 +152,49 @@ impl QuickPaste {
             filter: Filter::All,
             selected: 0,
             scroll: ScrollHandle::new(),
-            preview: None,
+            preview: Preview::None,
         }
+    }
+
+    /// Drop the preview and its GPU texture.
+    fn release_preview(&mut self, window: &mut Window) {
+        if let Preview::Ready(_, image) = std::mem::replace(&mut self.preview, Preview::None) {
+            let _ = window.drop_image(image);
+        }
+    }
+
+    /// Show `id`'s image: replace (and free) the previous preview, decode off-thread.
+    fn load_preview(&mut self, id: ClipId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.preview.id() == Some(id) {
+            return;
+        }
+        self.release_preview(window);
+        let Some(load) = image_loader(id, cx) else {
+            self.preview = Preview::Missing(id);
+            return;
+        };
+        let task = cx.spawn(async move |this, cx| {
+            let image = cx
+                .background_executor()
+                .spawn(async move {
+                    let png = load()?;
+                    let (w, h, bgra) =
+                        kestrel_platform::clipboard::thumbnail(&png, PREVIEW_MAX_PX)?;
+                    let buf = image::RgbaImage::from_raw(w, h, bgra)?;
+                    Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if matches!(this.preview, Preview::Loading(i, _) if i == id) {
+                    this.preview = match image {
+                        Some(img) => Preview::Ready(id, img),
+                        None => Preview::Missing(id),
+                    };
+                    cx.notify();
+                }
+            });
+        });
+        self.preview = Preview::Loading(id, task);
     }
 
     fn rows(&self, cx: &App) -> Vec<Clip> {
@@ -130,6 +205,7 @@ impl QuickPaste {
         if let Some(s) = cx.try_global_mut::<QuickState>() {
             s.0 = None;
         }
+        self.release_preview(window);
         window.remove_window();
     }
 
@@ -456,21 +532,16 @@ impl QuickPaste {
             .bg(c.surface_container_lowest)
             .p(space::MD);
         let body = if clip.kind == Kind::Image {
-            if self.preview.as_ref().is_none_or(|(id, _)| *id != clip.id) {
-                self.preview = image_bytes(clip.id, cx).map(|png| {
-                    (
-                        clip.id,
-                        Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, png)),
-                    )
-                });
-            }
             match &self.preview {
-                Some((_, image)) => body.child(
+                Preview::Ready(id, image) if *id == clip.id => body.child(
                     img(image.clone())
                         .size_full()
                         .object_fit(ObjectFit::Contain),
                 ),
-                None => body.child(muted(t, "Image data is unavailable")),
+                Preview::Missing(id) if *id == clip.id => {
+                    body.child(muted(t, "Image data is unavailable"))
+                }
+                _ => body,
             }
         } else if clip.concealed {
             body.child(muted(
@@ -619,6 +690,10 @@ impl Render for QuickPaste {
         let header = self.header(&t, total, window, cx);
         let filters = self.filter_bar(&t, cx);
         let list = self.list(&t, &rows, cx);
+        match rows.get(self.selected) {
+            Some(clip) if clip.kind == Kind::Image => self.load_preview(clip.id, window, cx),
+            _ => self.release_preview(window),
+        }
         let preview = self.preview(&t, rows.get(self.selected), cx);
         let footer = self.footer(&t, cx);
         div()

@@ -649,6 +649,9 @@ pub mod clipboard {
         pub html: Option<Vec<u8>>,
         pub files: Vec<PathBuf>,
         pub image: Option<ImageData>,
+        /// Plain text was present but larger than the text limit (its byte length); no
+        /// text, RTF or HTML was read.
+        pub text_skipped: Option<usize>,
     }
 
     /// What to put on the pasteboard. Always marked as Kestrel's own (transient) write.
@@ -679,9 +682,15 @@ pub mod clipboard {
     pub fn change_count() -> isize {
         imp::clipboard::change_count()
     }
-    /// Read the current contents. Representations larger than `max_bytes` are skipped.
-    pub fn read(max_bytes: usize) -> Snapshot {
-        imp::clipboard::read(max_bytes)
+    /// Read the current contents. Images larger than `max_bytes` and text / RTF / HTML
+    /// larger than `max_text` are skipped; text length is checked before it is converted.
+    pub fn read(max_bytes: usize, max_text: usize) -> Snapshot {
+        imp::clipboard::read(max_bytes, max_text)
+    }
+    /// The pasteboard's text if it holds nothing but plain text (no rich text, images,
+    /// files or concealed content) of at most `max_text` bytes. Reads no other data.
+    pub fn plain_text(max_text: usize) -> Option<String> {
+        imp::clipboard::plain_text(max_text)
     }
     /// Replace the pasteboard contents; returns the new change count.
     pub fn write(payload: &Payload) -> isize {
@@ -697,6 +706,11 @@ pub mod clipboard {
     pub fn to_png(image: &[u8]) -> Option<Vec<u8>> {
         imp::clipboard::to_png(image)
     }
+    /// Decode an encoded image downscaled so its longer side is at most `max_px`, as
+    /// premultiplied BGRA `(width, height, pixels)`. Safe to call off the main thread.
+    pub fn thumbnail(image: &[u8], max_px: u32) -> Option<(u32, u32, Vec<u8>)> {
+        imp::clipboard::thumbnail(image, max_px)
+    }
     /// Seconds since the last keyboard/mouse input anywhere in the session.
     pub fn input_idle_seconds() -> f64 {
         imp::clipboard::input_idle_seconds()
@@ -708,10 +722,34 @@ pub mod clipboard {
     pub fn random_bytes(buf: &mut [u8]) {
         imp::clipboard::random_bytes(buf)
     }
+    /// Why the keychain key is unavailable.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct KeychainError {
+        pub message: String,
+        /// The keychain was locked or the prompt dismissed: trying again later may work.
+        pub retryable: bool,
+    }
+
+    impl std::fmt::Display for KeychainError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str(&self.message)
+        }
+    }
+
     /// Get (or create) a 32-byte secret in the OS keychain. May block on a system prompt:
     /// call off the main thread.
-    pub fn keychain_key(service: &str, account: &str) -> Result<[u8; 32], PlatformError> {
+    pub fn keychain_key(service: &str, account: &str) -> Result<[u8; 32], KeychainError> {
         imp::clipboard::keychain_key(service, account)
+    }
+
+    /// Sends `()` when the screen unlocks or the displays / session wake, so pollers
+    /// stopped while locked can resume. Observers are removed on drop.
+    pub struct SessionWatch(#[allow(dead_code)] imp::clipboard::SessionWatch);
+
+    impl SessionWatch {
+        pub fn start(events: async_channel::Sender<()>) -> Self {
+            Self(imp::clipboard::SessionWatch::start(events))
+        }
     }
     pub fn keychain_delete(service: &str, account: &str) {
         imp::clipboard::keychain_delete(service, account)
@@ -887,11 +925,10 @@ pub mod capture {
         cap::display_under_cursor()
     }
 
-    /// Return freed heap memory to the OS now. Large image buffers freed by `free()` stay
-    /// in the allocator's cache (and in phys_footprint) otherwise; call after closing a
-    /// capture surface so the app drops back to its idle footprint.
-    pub fn trim_memory() {
-        cap::trim_memory()
+    /// SIGKILL a helper process: with `group`, the whole process group it leads (a
+    /// child spawned with `process_group(0)`), so helpers it started die with it.
+    pub fn kill_helper(pid: u32, group: bool) {
+        cap::kill_helper(pid, group)
     }
 
     /// Put encoded PNG bytes on the clipboard. `internal` adds Kestrel's own marker type

@@ -16,7 +16,7 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AnyThread, msg_send};
 use objc2_app_kit::NSPasteboard;
-use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CGPoint, CGRect};
 use objc2_core_graphics::CGImage;
 use objc2_foundation::{NSArray, NSData, NSDictionary, NSError, NSRange, NSString};
 use objc2_screen_capture_kit::{
@@ -27,29 +27,11 @@ use objc2_vision::{
     VNDetectBarcodesRequest, VNImageRequestHandler, VNRecognizeTextRequest, VNRequest,
     VNRequestTextRecognitionLevel,
 };
-use std::ffi::c_void;
 use std::sync::{Arc, Mutex};
-
-type Ref = *mut c_void;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
-    static kCGColorSpaceSRGB: CFStringRef;
-    fn CGColorSpaceCreateWithName(name: CFStringRef) -> Ref;
-    fn CGColorSpaceRelease(cs: Ref);
-    fn CGBitmapContextCreate(
-        data: *mut c_void,
-        width: usize,
-        height: usize,
-        bits_per_component: usize,
-        bytes_per_row: usize,
-        space: Ref,
-        bitmap_info: u32,
-    ) -> Ref;
     fn CGBitmapContextCreateImage(ctx: Ref) -> Ref;
-    fn CGContextRelease(ctx: Ref);
-    fn CGContextDrawImage(ctx: Ref, rect: CGRect, image: Ref);
-    fn CGContextSetBlendMode(ctx: Ref, mode: i32);
     fn CGContextSetInterpolationQuality(ctx: Ref, quality: i32);
     fn CGContextTranslateCTM(ctx: Ref, tx: f64, ty: f64);
     fn CGContextScaleCTM(ctx: Ref, sx: f64, sy: f64);
@@ -65,9 +47,6 @@ unsafe extern "C" {
     fn CGContextStrokePath(ctx: Ref);
     fn CGContextFillPath(ctx: Ref);
     fn CGContextStrokeRectWithWidth(ctx: Ref, rect: CGRect, width: f64);
-    fn CGImageGetWidth(image: Ref) -> usize;
-    fn CGImageGetHeight(image: Ref) -> usize;
-    fn CGImageRelease(image: Ref);
     fn CGEventCreate(source: Ref) -> Ref;
     fn CGEventGetLocation(event: Ref) -> CGPoint;
     fn CGGetDisplaysWithPoint(point: CGPoint, max: u32, displays: *mut u32, count: *mut u32)
@@ -82,81 +61,20 @@ unsafe extern "C" {
     static kCGImagePropertyDPIHeight: CFStringRef;
 }
 
-#[link(name = "CoreFoundation", kind = "framework")]
-unsafe extern "C" {
-    fn CFRelease(cf: *const c_void);
-}
-
 // ScreenCaptureKit is loaded by the objc2 crate's #[link]; nothing else to declare.
 
-/// kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little → BGRA bytes in memory.
-const BGRA_INFO: u32 = 2 | (2 << 12);
-const BLEND_COPY: i32 = 17;
 const INTERPOLATION_HIGH: i32 = 3;
 const LINE_CAP_ROUND: i32 = 1;
 const LINE_JOIN_ROUND: i32 = 1;
-
-fn err(msg: impl Into<String>) -> PlatformError {
-    PlatformError(msg.into())
-}
-
-/// An owned CoreFoundation-style reference released on drop.
-struct Owned(Ref, unsafe extern "C" fn(Ref));
-impl Drop for Owned {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            // SAFETY: we own one reference to a live CF object.
-            unsafe { (self.1)(self.0) }
-        }
-    }
-}
-
-unsafe extern "C" fn cf_release(r: Ref) {
-    // SAFETY: forwarded from Owned::drop with a live object.
-    unsafe { CFRelease(r.cast_const()) }
-}
-
-/// Bitmap context drawing directly into `data` (BGRA, sRGB, `w * 4` stride).
-///
-/// # Safety
-/// `data` must point to `w * h * 4` writable bytes that outlive the context.
-unsafe fn bitmap_context(data: *mut u8, w: usize, h: usize) -> Result<Owned, PlatformError> {
-    // SAFETY: arguments follow the CoreGraphics contract documented above.
-    unsafe {
-        let space = Owned(
-            CGColorSpaceCreateWithName(kCGColorSpaceSRGB),
-            CGColorSpaceRelease,
-        );
-        let ctx = CGBitmapContextCreate(data.cast(), w, h, 8, w * 4, space.0, BGRA_INFO);
-        if ctx.is_null() {
-            return Err(err("CGBitmapContextCreate failed"));
-        }
-        Ok(Owned(ctx, CGContextRelease))
-    }
-}
-
-fn rect(x: f64, y: f64, w: f64, h: f64) -> CGRect {
-    CGRect::new(CGPoint::new(x, y), CGSize::new(w, h))
-}
 
 /// Render any CGImage into a fresh sRGB BGRA buffer.
 ///
 /// # Safety
 /// `image` must be a live CGImageRef.
 unsafe fn image_to_bgra(image: Ref, scale: f32) -> Result<CapturedImage, PlatformError> {
-    // SAFETY: `image` is live; the buffer outlives the context.
-    unsafe {
-        let (w, h) = (CGImageGetWidth(image), CGImageGetHeight(image));
-        if w == 0 || h == 0 {
-            return Err(err("empty image"));
-        }
-        let mut buf = vec![0u8; w * h * 4];
-        let ctx = bitmap_context(buf.as_mut_ptr(), w, h)?;
-        CGContextSetBlendMode(ctx.0, BLEND_COPY);
-        CGContextDrawImage(ctx.0, rect(0., 0., w as f64, h as f64), image);
-        drop(ctx);
-        Ok(CapturedImage::new(w as u32, h as u32, scale, buf))
-    }
+    // SAFETY: forwarded contract.
+    let (w, h, buf) = unsafe { cgimage_to_bgra(image)? };
+    Ok(CapturedImage::new(w, h, scale, buf))
 }
 
 /// A CGImage snapshot of `img` (the caller keeps `img` borrowed while it is used).
@@ -434,14 +352,16 @@ pub fn display_under_cursor() -> Option<u32> {
     }
 }
 
-unsafe extern "C" {
-    fn malloc_zone_pressure_relief(zone: *mut c_void, goal: usize) -> usize;
-}
-
-pub fn trim_memory() {
-    // SAFETY: a null zone means "all zones"; goal 0 means "as much as possible".
-    let freed = unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
-    log::debug!("trim_memory released {freed} bytes");
+pub fn kill_helper(pid: u32, group: bool) {
+    let target = if group {
+        -(pid as libc::pid_t)
+    } else {
+        pid as libc::pid_t
+    };
+    // SAFETY: plain syscall; a negative pid addresses the process group led by `pid`.
+    unsafe {
+        libc::kill(target, libc::SIGKILL);
+    }
 }
 
 pub fn copy_png(png: &[u8], internal: bool) {

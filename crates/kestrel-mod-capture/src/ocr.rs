@@ -5,9 +5,10 @@
 use kestrel_platform::capture::{self, CapturedImage, NormRect, OcrLevel, PixelRect};
 use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::geometry::norm_to_pixels;
@@ -170,6 +171,8 @@ fn run(image: Arc<Vec<u8>>, fast: bool, pii: bool) -> OcrResult {
                 // A stalled accurate request keeps Vision busy in this process (fast waits
                 // behind it), so run fast in a fresh helper and remember the stall.
                 mark_accurate_stalled();
+                // The fast helper inherits this worker's process group, so the app's
+                // timeout kills both.
                 return run_fast_in_child(&image, pii).unwrap_or_else(|e| error_result(&e));
             }
         }
@@ -224,40 +227,73 @@ fn mark_accurate_stalled() {
     let _ = std::fs::write(path, b"");
 }
 
-fn spawn_worker(bytes: &[u8], extra: &[&str]) -> Result<OcrResult, String> {
+/// Start this executable as an OCR helper and wait for its JSON result.
+///
+/// `own_group`: put the helper in a new process group (the app's direct helper), so a
+/// timeout kills it together with any fast-mode helper it started. A helper started by
+/// a worker stays in its parent's group.
+fn spawn_worker(bytes: &[u8], extra: &[&str], own_group: bool) -> Result<OcrResult, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let mut child = Command::new(exe)
-        .arg(FLAG)
-        .args(extra)
-        .stdin(Stdio::piped())
+    let mut cmd = Command::new(exe);
+    cmd.arg(FLAG).args(extra);
+    let out = run_helper(cmd, bytes.to_vec(), WORKER_TIMEOUT, own_group)?;
+    serde_json::from_slice(&out).map_err(|_| "OCR helper stopped without a result".to_owned())
+}
+
+/// Run `cmd` with `input` on stdin and return its stdout, killing it (and its process
+/// group, when `own_group`) after `timeout`. The child is always reaped, on every path.
+fn run_helper(
+    mut cmd: Command,
+    input: Vec<u8>,
+    timeout: Duration,
+    own_group: bool,
+) -> Result<Vec<u8>, String> {
+    cmd.stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    if own_group {
+        cmd.process_group(0);
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("starting OCR helper: {e}"))?;
-    // Watchdog: never leave a stuck helper behind.
-    let finished = Arc::new(AtomicBool::new(false));
     let pid = child.id();
-    {
-        let finished = finished.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(WORKER_TIMEOUT);
-            if !finished.load(Ordering::SeqCst) {
-                let _ = Command::new("/bin/kill")
-                    .arg("-9")
-                    .arg(pid.to_string())
-                    .status();
-            }
+    let (tx, rx) = std::sync::mpsc::channel();
+    // The waiter feeds stdin, drains stdout and reaps the child, whatever happens.
+    let waiter = std::thread::spawn(move || {
+        let wrote = match child.stdin.take() {
+            // EPIPE (helper exited early) is reported below; we still wait.
+            Some(mut stdin) => stdin.write_all(&input).map_err(|e| e.to_string()),
+            None => Ok(()),
+        };
+        let mut out = Vec::new();
+        if let Some(mut stdout) = child.stdout.take() {
+            let _ = stdout.read_to_end(&mut out);
+        }
+        let status = child.wait();
+        let _ = tx.send((wrote, out, status));
+    });
+    let result = match rx.recv_timeout(timeout) {
+        Ok(r) => Ok(r),
+        Err(_) => {
+            // `child` belongs to the waiter thread, so kill by pid.
+            capture::kill_helper(pid, own_group);
+            Err(format!("OCR helper timed out after {}s", timeout.as_secs()))
+        }
+    };
+    // After a kill the pipes close and the waiter returns promptly; join so the child is
+    // reaped before we return.
+    let _ = waiter.join();
+    let (wrote, out, status) = result?;
+    let status = status.map_err(|e| e.to_string())?;
+    if out.is_empty() {
+        return Err(match wrote {
+            Err(e) => format!("sending image to OCR helper: {e}"),
+            Ok(()) => format!("OCR helper exited without output ({status})"),
         });
     }
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(bytes)
-            .map_err(|e| format!("sending image to OCR helper: {e}"))?;
-    }
-    let out = child.wait_with_output().map_err(|e| e.to_string());
-    finished.store(true, Ordering::SeqCst);
-    serde_json::from_slice(&out?.stdout)
-        .map_err(|_| "OCR helper stopped without a result".to_owned())
+    Ok(out)
 }
 
 fn run_fast_in_child(image: &[u8], pii: bool) -> Result<OcrResult, String> {
@@ -265,7 +301,7 @@ fn run_fast_in_child(image: &[u8], pii: bool) -> Result<OcrResult, String> {
     if pii {
         args.push("--pii");
     }
-    spawn_worker(image, &args)
+    spawn_worker(image, &args, false)
 }
 
 /// Run the helper on `image` (blocking: call from a background task).
@@ -273,7 +309,7 @@ pub fn recognize(image: &CapturedImage, pii: bool) -> Result<OcrResult, String> 
     let png = image
         .encode(capture::ImageFormat::Png)
         .map_err(|e| e.to_string())?;
-    let result = spawn_worker(&png, if pii { &["--pii"] } else { &[] })?;
+    let result = spawn_worker(&png, if pii { &["--pii"] } else { &[] }, true)?;
     match &result.error {
         Some(e) if result.is_empty() => Err(e.clone()),
         _ => Ok(result),
@@ -283,6 +319,64 @@ pub fn recognize(image: &CapturedImage, pii: bool) -> Result<OcrResult, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Zombie children of this process (`ps` itself is reaped by `output()`).
+    fn zombies() -> Vec<String> {
+        let me = std::process::id().to_string();
+        let out = Command::new("/bin/ps")
+            .args(["-A", "-o", "ppid=,pid=,stat="])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::split_whitespace)
+            .filter_map(|mut f| Some((f.next()?.to_owned(), f.next()?.to_owned(), f.next()?)))
+            .filter(|(ppid, _, stat)| *ppid == me && stat.starts_with('Z'))
+            .map(|(_, pid, _)| pid)
+            .collect()
+    }
+
+    fn sh(script: &str) -> Command {
+        let mut c = Command::new("/bin/sh");
+        c.args(["-c", script]);
+        c
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn helper_is_always_reaped_and_killed_with_its_group() {
+        // Exits without reading stdin: the write fails (EPIPE), the child is still reaped.
+        let big = vec![0u8; 4 << 20];
+        let err = run_helper(sh("exit 3"), big, WORKER_TIMEOUT, true).unwrap_err();
+        assert!(err.contains("OCR helper"), "{err}");
+        // Normal round trip.
+        let out = run_helper(sh("cat"), b"{}".to_vec(), WORKER_TIMEOUT, true).unwrap();
+        assert_eq!(out, b"{}");
+
+        // A stuck helper with its own child: both die at the timeout.
+        let marker = std::env::temp_dir().join(format!("kestrel-ocr-{}", std::process::id()));
+        let script = format!("sleep 30 & echo $! > '{}'; wait", marker.display());
+        let started = std::time::Instant::now();
+        let err =
+            run_helper(sh(&script), Vec::new(), Duration::from_millis(500), true).unwrap_err();
+        assert!(err.contains("timed out"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(10));
+        let grandchild = std::fs::read_to_string(&marker).unwrap();
+        let _ = std::fs::remove_file(&marker);
+        let alive = || {
+            Command::new("/bin/kill")
+                .args(["-0", grandchild.trim()])
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while alive() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!alive(), "grandchild {grandchild} survived the group kill");
+        assert!(zombies().is_empty(), "zombies: {:?}", zombies());
+    }
 
     #[test]
     fn result_json_shape_and_text() {
