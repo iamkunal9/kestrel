@@ -63,12 +63,25 @@ pub struct Clip {
     pub app_name: Box<str>,
     /// Plain text (≤ inline cap), newline-separated paths for files, empty for images.
     pub text: Box<str>,
+    /// `text.chars().count()`, computed once when the clip enters the history (the feed
+    /// shows it for every row on every render).
+    #[serde(skip)]
+    pub chars: u32,
 }
 
 impl Clip {
     /// Bytes this clip costs in RAM, counted against the budget.
     pub fn mem_size(&self) -> usize {
         std::mem::size_of::<Self>() + self.text.len() + self.app_id.len() + self.app_name.len()
+    }
+
+    /// Number of characters in `text` (cached; counted if the cache is empty).
+    pub fn char_count(&self) -> usize {
+        if self.chars > 0 || self.text.is_empty() {
+            self.chars as usize
+        } else {
+            self.text.chars().count()
+        }
     }
 
     /// Whether the full content lives in a blob file.
@@ -209,6 +222,9 @@ impl History {
             .unwrap_or(1)
             .max(self.next_id);
         self.bytes = clips.iter().map(Clip::mem_size).sum();
+        for c in &mut clips {
+            c.chars = c.text.chars().count() as u32;
+        }
         self.clips = clips.into();
         // Honour pin slots in case limits shrank while we were not running.
         let mut pins = 0;
@@ -281,6 +297,7 @@ impl History {
             byte_len: new.byte_len,
             app_id: new.app_id.into(),
             app_name: new.app_name.into(),
+            chars: new.text.chars().count() as u32,
             text: new.text.into(),
         };
         self.bytes += clip.mem_size();

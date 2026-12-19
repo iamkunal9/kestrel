@@ -19,7 +19,8 @@ fn label(id: &str, fallback: &str, cx: &App) -> String {
     hotkey_label(id, cx).unwrap_or_else(|| fallback.to_owned())
 }
 
-pub fn card_view(_window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn card_view(window: &mut Window, cx: &mut App) -> AnyElement {
+    crate::store::note_popover(window, cx);
     let t = Theme::get(cx);
     let area = label(HOTKEY_AREA, "⇧⌘2", cx);
     card(&t)

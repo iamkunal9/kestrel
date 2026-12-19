@@ -239,9 +239,24 @@ pub fn label(kind: Kind, text: &str) -> &'static str {
 
 /// Very small RTF → text: drops groups like `{\fonttbl …}`, control words and `\'hh`
 /// escapes (Latin-1), keeps `\par`/`\line` as newlines and `\tab` as tabs.
+///
+/// Parses bytes and only ever copies whole UTF-8 sequences, so any input (including
+/// U+FFFD from a lossy decode right after `\uN`) is safe: it never slices the `str`.
 pub fn rtf_to_plain(rtf: &str) -> String {
     let b = rtf.as_bytes();
-    let mut out = String::new();
+    let mut out: Vec<u8> = Vec::with_capacity(b.len().min(1 << 16));
+    let push = |out: &mut Vec<u8>, ch: char| {
+        let mut buf = [0u8; 4];
+        out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+    };
+    // Length of the UTF-8 sequence starting at `i` (1 for stray continuation bytes).
+    let char_len = |i: usize| {
+        let mut j = i + 1;
+        while j < b.len() && (b[j] & 0xC0) == 0x80 {
+            j += 1;
+        }
+        j - i
+    };
     // Depth at which an ignorable destination started (None = emitting).
     let mut skip_from: Option<usize> = None;
     let mut depth = 0usize;
@@ -252,17 +267,16 @@ pub fn rtf_to_plain(rtf: &str) -> String {
                 depth += 1;
                 i += 1;
                 if skip_from.is_none() {
-                    let rest = &rtf[i..];
-                    const IGNORE: &[&str] = &[
-                        "\\*",
-                        "\\fonttbl",
-                        "\\colortbl",
-                        "\\stylesheet",
-                        "\\info",
-                        "\\expandedcolortbl",
-                        "\\pict",
+                    const IGNORE: &[&[u8]] = &[
+                        b"\\*",
+                        b"\\fonttbl",
+                        b"\\colortbl",
+                        b"\\stylesheet",
+                        b"\\info",
+                        b"\\expandedcolortbl",
+                        b"\\pict",
                     ];
-                    if IGNORE.iter().any(|p| rest.starts_with(p)) {
+                    if IGNORE.iter().any(|p| b[i..].starts_with(p)) {
                         skip_from = Some(depth);
                     }
                 }
@@ -278,19 +292,26 @@ pub fn rtf_to_plain(rtf: &str) -> String {
                 i += 1;
                 let Some(&c) = b.get(i) else { break };
                 if c == b'\'' {
-                    let hex = rtf
-                        .get(i + 1..i + 3)
+                    i += 1;
+                    let digits = b[i..]
+                        .iter()
+                        .take(2)
+                        .take_while(|d| d.is_ascii_hexdigit())
+                        .count();
+                    let hex = std::str::from_utf8(&b[i..i + digits])
+                        .ok()
+                        .filter(|_| digits == 2)
                         .and_then(|h| u8::from_str_radix(h, 16).ok());
                     if let (Some(v), None) = (hex, skip_from) {
-                        out.push(char::from(v));
+                        push(&mut out, char::from(v));
                     }
-                    i += 3;
+                    i += digits;
                 } else if c.is_ascii_alphabetic() {
                     let start = i;
                     while i < b.len() && b[i].is_ascii_alphabetic() {
                         i += 1;
                     }
-                    let word = &rtf[start..i];
+                    let word = &b[start..i];
                     let num_start = i;
                     if i < b.len() && (b[i] == b'-' || b[i].is_ascii_digit()) {
                         i += 1;
@@ -298,24 +319,34 @@ pub fn rtf_to_plain(rtf: &str) -> String {
                             i += 1;
                         }
                     }
-                    let num = rtf[num_start..i].parse::<i32>().ok();
+                    let num = std::str::from_utf8(&b[num_start..i])
+                        .ok()
+                        .and_then(|n| n.parse::<i32>().ok());
                     if i < b.len() && b[i] == b' ' {
                         i += 1;
                     }
                     if skip_from.is_none() {
                         match word {
-                            "par" | "line" => out.push('\n'),
-                            "tab" => out.push('\t'),
-                            "u" => {
+                            b"par" | b"line" => out.push(b'\n'),
+                            b"tab" => out.push(b'\t'),
+                            b"u" => {
                                 if let Some(ch) = num
                                     .map(|n| if n < 0 { n + 65536 } else { n } as u32)
                                     .and_then(char::from_u32)
                                 {
-                                    out.push(ch);
+                                    push(&mut out, ch);
                                 }
-                                // Skip the one-char ANSI fallback that follows \uN.
-                                if i < b.len() && b[i] != b'\\' && b[i] != b'{' && b[i] != b'}' {
-                                    i += 1;
+                                // Skip the one-char ANSI fallback that follows \uN (a
+                                // whole character, however many bytes it has).
+                                if b[i..].starts_with(b"\\'") {
+                                    i += 2;
+                                    i += b[i..]
+                                        .iter()
+                                        .take(2)
+                                        .take_while(|d| d.is_ascii_hexdigit())
+                                        .count();
+                                } else if i < b.len() && !matches!(b[i], b'\\' | b'{' | b'}') {
+                                    i += char_len(i);
                                 }
                             }
                             _ => {}
@@ -324,26 +355,31 @@ pub fn rtf_to_plain(rtf: &str) -> String {
                 } else {
                     if skip_from.is_none() {
                         match c {
-                            b'\n' | b'\r' => out.push('\n'),
-                            b'~' => out.push(' '),
-                            b'\\' | b'{' | b'}' => out.push(char::from(c)),
+                            b'\n' | b'\r' => out.push(b'\n'),
+                            b'~' => out.push(b' '),
+                            b'\\' | b'{' | b'}' => out.push(c),
                             _ => {}
                         }
                     }
-                    i += 1;
+                    // A control symbol is one character (possibly multi-byte).
+                    i += char_len(i);
                 }
             }
             b'\r' | b'\n' => i += 1,
             _ => {
-                let ch = rtf[i..].chars().next().unwrap_or(' ');
+                let n = char_len(i);
                 if skip_from.is_none() {
-                    out.push(ch);
+                    out.extend_from_slice(&b[i..i + n]);
                 }
-                i += ch.len_utf8();
+                i += n;
             }
         }
     }
-    out.trim().to_owned()
+    // Only whole sequences of valid UTF-8 input and encoded chars were copied, so this is
+    // lossless; the lossy path is a belt-and-braces guard.
+    let text = String::from_utf8(out)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+    text.trim().to_owned()
 }
 
 /// Strip tags and decode the common entities; block elements become newlines.
@@ -466,6 +502,108 @@ mod tests {
     fn rtf_plain() {
         let rtf = r"{\rtf1\ansi\ansicpg1252{\fonttbl\f0\fswiss Helvetica;}{\colortbl;\red255\green255\blue255;}\f0\fs24 Hello \b World\b0\par caf\'e9 \u8364? end}";
         assert_eq!(rtf_to_plain(rtf), "Hello World\ncafé € end");
+    }
+
+    #[test]
+    fn rtf_unicode_fallback_is_char_safe() {
+        // Review C1: a multi-byte fallback char after \uN used to split a UTF-8 sequence.
+        let lossy = String::from_utf8_lossy(b"{\\rtf1 caf\\u233\xE9 ok}");
+        assert_eq!(rtf_to_plain(&lossy), "café ok");
+        assert_eq!(rtf_to_plain("{\\rtf1 \\u8212— ok}"), "— ok");
+        assert_eq!(rtf_to_plain("{\\rtf1 \\u8212\\'97 x}"), "— x");
+        assert_eq!(rtf_to_plain("{\\rtf1 a\\é b}"), "a b");
+        assert_eq!(rtf_to_plain("{\\rtf1 \\'é\\'4"), "é");
+        assert_eq!(rtf_to_plain("日本\\u26085?語"), "日本日語");
+    }
+
+    /// Small deterministic PRNG (xorshift64*) so the property tests need no extra crate.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n as u64) as usize
+        }
+    }
+
+    /// Random bytes biased towards RTF/HTML syntax and multi-byte sequences, decoded the
+    /// way the watcher decodes pasteboard data.
+    fn random_input(rng: &mut Rng) -> String {
+        const TOKENS: &[&[u8]] = &[
+            b"\\",
+            b"{",
+            b"}",
+            b"\\u",
+            b"\\u-",
+            b"\\'",
+            b"\\par ",
+            b"\\*",
+            b"{\\fonttbl",
+            b"\\pict",
+            b"8212",
+            b"233",
+            b"e9",
+            b"<",
+            b">",
+            b"</",
+            b"<p>",
+            b"<script>",
+            b"</script>",
+            b"&amp;",
+            b"&",
+            b";",
+            b"https://",
+            b"?utm_source=x&",
+            b"#",
+            b"=",
+            "é".as_bytes(),
+            "—".as_bytes(),
+            "日本".as_bytes(),
+            "😀".as_bytes(),
+            b"\xE9",
+            b"\xFF",
+            b"\x80",
+            b"\xC3",
+            b"\xF0\x9F",
+            b" ",
+            b"\n",
+            b"\r",
+            b"a",
+            b"Z",
+            b"0",
+        ];
+        let mut bytes = Vec::new();
+        for _ in 0..rng.below(64) {
+            if rng.below(4) == 0 {
+                bytes.push(rng.next() as u8);
+            } else {
+                bytes.extend_from_slice(TOKENS[rng.below(TOKENS.len())]);
+            }
+        }
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    #[test]
+    fn parsers_never_panic_on_arbitrary_input() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        for _ in 0..20_000 {
+            let input = random_input(&mut rng);
+            let _ = rtf_to_plain(&input);
+            let _ = html_to_plain(&input);
+            let _ = classify(&input, "");
+            let _ = label(classify(&input, "dev.zed.Zed"), &input);
+            let _ = is_url(&input);
+            let _ = crate::urlclean::strip_tracking(&input);
+            // Every prefix too: cuts land inside escapes and multi-byte characters.
+            for (cut, _) in input.char_indices().step_by(3) {
+                let _ = rtf_to_plain(&input[..cut]);
+                let _ = html_to_plain(&input[..cut]);
+            }
+        }
     }
 
     #[test]

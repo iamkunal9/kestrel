@@ -1,7 +1,12 @@
 //! Recent shots for the popover feed, persisted as a small JSON list next to settings.
 //! Shots are recorded here (not by clipboard history, which skips Kestrel's own writes).
+//!
+//! The list is read once (off the main thread) when the module activates; the feed and
+//! search read only memory. Entries whose file is gone are pruned off the main thread
+//! when the popover opens, never while rendering (a save folder on an unmounted volume
+//! would block `stat`).
 
-use gpui::{App, Global};
+use gpui::{AnyWindowHandle, App, Global, Window};
 use kestrel_core::{FeedItem, FeedKind};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -60,6 +65,9 @@ impl Shot {
 pub struct ShotStore {
     shots: Vec<Shot>,
     loaded: bool,
+    /// Popover window the card was last drawn in (a new one = the popover opened).
+    popover: Option<AnyWindowHandle>,
+    pruning: bool,
 }
 impl Global for ShotStore {}
 
@@ -91,42 +99,94 @@ fn save(path: &Path, shots: &[Shot]) {
     }
 }
 
-fn store(cx: &mut App) -> &mut ShotStore {
-    let s = cx.default_global::<ShotStore>();
-    if !s.loaded {
-        s.shots = load(&file());
-        s.loaded = true;
+/// Read `shots.json` in the background (module activation).
+pub fn init(cx: &mut App) {
+    if cx.try_global::<ShotStore>().is_some_and(|s| s.loaded) {
+        return;
     }
-    s
+    cx.default_global::<ShotStore>();
+    let read = cx.background_executor().spawn(async { load(&file()) });
+    cx.spawn(async move |cx| {
+        let shots = read.await;
+        cx.update(|cx| {
+            let s = cx.default_global::<ShotStore>();
+            // Shots saved while loading win over the file's copy.
+            let fresh = std::mem::take(&mut s.shots);
+            s.shots = merge(shots, fresh);
+            s.loaded = true;
+            cx.refresh_windows();
+        });
+    })
+    .detach();
 }
 
-/// Newest first; drops entries whose file is gone.
+fn merge(mut old: Vec<Shot>, fresh: Vec<Shot>) -> Vec<Shot> {
+    for shot in fresh {
+        old.retain(|x| x.key != shot.key && x.path != shot.path);
+        old.push(shot);
+    }
+    let overflow = old.len().saturating_sub(KEEP);
+    old.drain(..overflow);
+    old
+}
+
+/// Newest first, from memory only.
 pub fn recent(limit: usize, cx: &App) -> Vec<Shot> {
-    let shots = match cx.try_global::<ShotStore>() {
-        Some(s) if s.loaded => s.shots.clone(),
-        _ => load(&file()),
-    };
-    shots
-        .into_iter()
-        .rev()
-        .filter(|s| s.path.exists())
-        .take(limit)
-        .collect()
+    cx.try_global::<ShotStore>()
+        .map(|s| s.shots.iter().rev().take(limit).cloned().collect())
+        .unwrap_or_default()
 }
 
-pub fn get(key: u64, cx: &mut App) -> Option<Shot> {
-    store(cx).shots.iter().find(|s| s.key == key).cloned()
+pub fn get(key: u64, cx: &App) -> Option<Shot> {
+    cx.try_global::<ShotStore>()?
+        .shots
+        .iter()
+        .find(|s| s.key == key)
+        .cloned()
 }
 
 /// Insert or replace (same key) and persist.
 pub fn upsert(shot: Shot, cx: &mut App) {
-    let s = store(cx);
-    s.shots.retain(|x| x.key != shot.key && x.path != shot.path);
-    s.shots.push(shot);
-    let overflow = s.shots.len().saturating_sub(KEEP);
-    s.shots.drain(..overflow);
-    save(&file(), &s.shots);
+    let s = cx.default_global::<ShotStore>();
+    s.shots = merge(std::mem::take(&mut s.shots), vec![shot]);
+    if s.loaded {
+        save(&file(), &s.shots);
+    }
     cx.refresh_windows();
+}
+
+/// Called when the card is drawn: on the first draw in a new popover window, drop
+/// entries whose file no longer exists (checked off the main thread).
+pub fn note_popover(window: &Window, cx: &mut App) {
+    let handle = window.window_handle();
+    let s = cx.default_global::<ShotStore>();
+    if s.popover == Some(handle) || !s.loaded || s.pruning {
+        return;
+    }
+    s.popover = Some(handle);
+    s.pruning = true;
+    let paths: Vec<(u64, PathBuf)> = s.shots.iter().map(|x| (x.key, x.path.clone())).collect();
+    let check = cx.background_executor().spawn(async move {
+        paths
+            .into_iter()
+            .filter(|(_, p)| !p.exists())
+            .map(|(k, _)| k)
+            .collect::<Vec<u64>>()
+    });
+    cx.spawn(async move |cx| {
+        let missing = check.await;
+        cx.update(|cx| {
+            let s = cx.default_global::<ShotStore>();
+            s.pruning = false;
+            if missing.is_empty() {
+                return;
+            }
+            s.shots.retain(|x| !missing.contains(&x.key));
+            save(&file(), &s.shots);
+            cx.refresh_windows();
+        });
+    })
+    .detach();
 }
 
 pub fn now_secs() -> u64 {
@@ -155,6 +215,17 @@ pub fn file_name(at: SystemTime, ext: &str) -> String {
         .unwrap_or(0);
     let (y, mo, d, h, mi, s) = local_parts(secs);
     format!("Kestrel {y:04}-{mo:02}-{d:02} at {h:02}.{mi:02}.{s:02}.{ext}")
+}
+
+/// `name` for `n == 1`, otherwise `name` with "-n" before the extension.
+pub fn numbered(name: &str, n: u32) -> String {
+    if n <= 1 {
+        return name.to_owned();
+    }
+    match name.rsplit_once('.') {
+        Some((stem, ext)) => format!("{stem}-{n}.{ext}"),
+        None => format!("{name}-{n}"),
+    }
 }
 
 fn local_parts(secs: u64) -> (i32, u32, u32, u32, u32, u32) {
@@ -223,6 +294,25 @@ mod tests {
         assert_eq!(s.subtitle(), "1280×720 · Annotated · 240 KB");
         assert_eq!(s.title(), "Checkout_flow_crop.png");
         assert_eq!(s.feed_item().kind, FeedKind::Shot);
+    }
+
+    #[test]
+    fn numbered_names_and_merge() {
+        assert_eq!(numbered("Kestrel a.png", 1), "Kestrel a.png");
+        assert_eq!(numbered("Kestrel a.png", 3), "Kestrel a-3.png");
+        assert_eq!(numbered("noext", 2), "noext-2");
+        let shot = |key, path: &str| Shot {
+            key,
+            path: path.into(),
+            width: 1,
+            height: 1,
+            scale: 1.,
+            bytes: 1,
+            annotated: false,
+            at: 0,
+        };
+        let merged = merge(vec![shot(1, "/a"), shot(2, "/b")], vec![shot(3, "/a")]);
+        assert_eq!(merged.iter().map(|s| s.key).collect::<Vec<_>>(), [2, 3]);
     }
 
     #[test]

@@ -22,6 +22,8 @@ struct Selecting {
     active: bool,
     purpose: Option<Purpose>,
     windows: Vec<WindowHandle<Overlay>>,
+    /// Overlay windows still being created.
+    opening: usize,
 }
 impl Global for Selecting {}
 
@@ -50,9 +52,10 @@ pub fn start(purpose: Purpose, cx: &mut App) {
     state.purpose = Some(purpose);
     let focus_display = kestrel_platform::capture::display_under_cursor();
     // Start every capture at once; they complete on SCK's queue.
+    // Each capture times out on its own (`CAPTURE_TIMEOUT`), so `active` always clears.
     let pending: Vec<_> = displays
         .iter()
-        .map(|d| (*d, crate::capture_async(d.id)))
+        .map(|d| (*d, crate::capture_async(d.id, cx)))
         .collect();
     cx.spawn(async move |cx| {
         let mut frames = Vec::new();
@@ -72,6 +75,7 @@ pub fn start(purpose: Purpose, cx: &mut App) {
             let focus = focus_display
                 .filter(|id| frames.iter().any(|(d, _)| d.id == *id))
                 .unwrap_or(frames[0].0.id);
+            cx.default_global::<Selecting>().opening = frames.len();
             for (d, img) in frames {
                 open_overlay(d, img, d.id == focus, cx);
             }
@@ -84,6 +88,7 @@ pub fn start(purpose: Purpose, cx: &mut App) {
 fn open_overlay(d: DisplayGeometry, img: CapturedImage, focused: bool, cx: &mut App) {
     let img_px = (img.width, img.height);
     let Some(image) = render_image(img) else {
+        overlay_failed(cx);
         return;
     };
     let options = WindowOptions {
@@ -116,6 +121,7 @@ fn open_overlay(d: DisplayGeometry, img: CapturedImage, focused: bool, cx: &mut 
     cx.spawn(async move |cx| match opening.await {
         Ok(handle) => cx.update(|cx| {
             let state = cx.default_global::<Selecting>();
+            state.opening = state.opening.saturating_sub(1);
             if state.active {
                 state.windows.push(handle);
             } else {
@@ -123,9 +129,21 @@ fn open_overlay(d: DisplayGeometry, img: CapturedImage, focused: bool, cx: &mut 
                 let _ = handle.update(cx, |this, window, _| this.close(window));
             }
         }),
-        Err(err) => log::error!("opening capture overlay: {err:#}"),
+        Err(err) => {
+            log::error!("opening capture overlay: {err:#}");
+            cx.update(overlay_failed);
+        }
     })
     .detach();
+}
+
+/// An overlay could not be shown; if none is left, end the selection.
+fn overlay_failed(cx: &mut App) {
+    let state = cx.default_global::<Selecting>();
+    state.opening = state.opening.saturating_sub(1);
+    if state.opening == 0 && state.windows.is_empty() && state.active {
+        finish(None, cx);
+    }
 }
 
 /// End the selection: close every overlay and route the chosen pixels (if any).
@@ -139,7 +157,6 @@ fn finish(choice: Option<(CapturedImage, Origin)>, cx: &mut App) {
     if let Some((img, origin)) = choice {
         crate::on_selected(img, origin, purpose, cx);
     }
-    crate::trim_soon(cx);
 }
 
 pub struct Overlay {

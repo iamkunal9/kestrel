@@ -92,12 +92,11 @@ impl Pin {
         }
     }
 
-    fn close(&mut self, window: &mut Window, cx: &mut App) {
+    fn close(&mut self, window: &mut Window, _cx: &mut App) {
         if let Some(img) = self.image.take() {
             let _ = window.drop_image(img);
         }
         window.remove_window();
-        crate::trim_soon(cx);
     }
 }
 

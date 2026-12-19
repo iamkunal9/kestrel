@@ -60,16 +60,23 @@ pub fn toggle_popover(cx: &mut App) {
 pub enum PasteMode {
     /// Leave the text on the clipboard afterwards (normal copy semantics).
     Keep,
-    /// Restore the previous plain-text clipboard ~300 ms after pasting.
+    /// Restore the previous clipboard ~300 ms after pasting, if it was plain text and
+    /// nothing else has been copied since.
     Restore,
 }
 
 /// Paste `text` into the previously focused app: write it (marked as Kestrel's own so
 /// history does not record a duplicate), re-activate that app, then post ⌘V.
+///
+/// Restore mode only puts back plain text (≤ 1 MB). Anything richer (images, files, rich
+/// text, concealed items) is left alone rather than restored lossily, and the restore
+/// is skipped if the clipboard changed again after our write.
 pub fn paste_text(text: String, mode: PasteMode, cx: &mut App) {
     let target = previous_app(cx);
-    let previous_text = (mode == PasteMode::Restore).then(read_plain_text).flatten();
-    input::write_text(&text, true);
+    let previous_text = (mode == PasteMode::Restore)
+        .then(|| kestrel_platform::clipboard::plain_text(1 << 20))
+        .flatten();
+    let written = input::write_text(&text, true);
     if let Some(app) = &target {
         input::activate_app(app.pid);
     }
@@ -86,15 +93,18 @@ pub fn paste_text(text: String, mode: PasteMode, cx: &mut App) {
             cx.background_executor()
                 .timer(Duration::from_millis(300))
                 .await;
-            input::write_text(&prev, true);
+            if should_restore(written, input::pasteboard_change_count()) {
+                input::write_text(&prev, true);
+            }
         }
     })
     .detach();
 }
 
-fn read_plain_text() -> Option<String> {
-    // 1 MB cap: restoring is for ordinary text clips, not huge payloads.
-    kestrel_platform::clipboard::read(1 << 20).text
+/// Restore only if the clipboard still holds what we wrote (the user did not copy
+/// something else in the meantime).
+fn should_restore(written: isize, now: isize) -> bool {
+    written == now
 }
 
 /// The AppKit `NSView*` (or platform equivalent) behind a GPUI window.
@@ -147,5 +157,14 @@ pub fn release_hotkey(id: u32, cx: &mut App) {
     kestrel_platform::hotkeys::unregister(id);
     if cx.has_global::<TransientHotkeys>() {
         cx.global_mut::<TransientHotkeys>().handlers.remove(&id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn restore_only_when_clipboard_unchanged() {
+        assert!(super::should_restore(41, 41));
+        assert!(!super::should_restore(41, 42));
     }
 }

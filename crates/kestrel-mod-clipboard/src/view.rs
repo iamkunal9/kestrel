@@ -1,8 +1,8 @@
 //! Popover card and settings pane (designs: QuipBarMenuPopover, QuipBarSettingsClipboard).
 
 use crate::{
-    ClipboardSettings, IgnoredApp, Storage, clear, clip_settings, is_paused, overview, quick,
-    refresh_access, set_clip_settings, set_paused, shortcut_label,
+    ClipboardSettings, IgnoredApp, Storage, clear, clip_settings, is_paused, note_popover,
+    overview, quick, refresh_access, retry_storage, set_clip_settings, set_paused, shortcut_label,
 };
 use gpui::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -18,7 +18,8 @@ use kestrel_ui::components::{
 use kestrel_ui::theme::space;
 use kestrel_ui::{Theme, Typography};
 
-pub fn card_view(_window: &mut Window, cx: &mut App) -> AnyElement {
+pub fn card_view(window: &mut Window, cx: &mut App) -> AnyElement {
+    note_popover(window, cx);
     let t = Theme::get(cx);
     let c = t.colors;
     let o = overview(cx);
@@ -317,6 +318,20 @@ pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
             s.persist_history,
             |cx| set_clip_settings(cx, |s| s.persist_history = !s.persist_history),
         ))
+        .when(o.retryable, |list| {
+            list.child(
+                list_row(&t, false)
+                    .child(muted(
+                        &t,
+                        "History is RAM-only until the Keychain can be read (unlock it or \
+                         allow access when asked).",
+                    ))
+                    .child(
+                        button(&t, "clip-retry-keychain", "Retry", ButtonKind::Secondary)
+                            .on_click(|_, _, cx| retry_storage(cx)),
+                    ),
+            )
+        })
         .child(toggle_row(
             &t,
             "clip-pause",

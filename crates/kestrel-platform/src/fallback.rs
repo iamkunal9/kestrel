@@ -45,14 +45,25 @@ pub fn displays() -> Vec<DisplayGeometry> {
 }
 
 pub mod clipboard {
-    use crate::PlatformError;
-    use crate::clipboard::{Access, Payload, Snapshot};
+    use crate::clipboard::{Access, KeychainError, Payload, Snapshot};
     use std::io::Read;
 
     pub fn change_count() -> isize {
         0
     }
-    pub fn read(_: usize) -> Snapshot {
+    pub fn plain_text(_: usize) -> Option<String> {
+        None
+    }
+    pub fn thumbnail(_: &[u8], _: u32) -> Option<(u32, u32, Vec<u8>)> {
+        None
+    }
+    pub struct SessionWatch;
+    impl SessionWatch {
+        pub fn start(_: async_channel::Sender<()>) -> Self {
+            SessionWatch
+        }
+    }
+    pub fn read(_: usize, _: usize) -> Snapshot {
         Snapshot {
             skip: true,
             ..Default::default()
@@ -78,8 +89,11 @@ pub mod clipboard {
         let ok = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(buf));
         assert!(ok.is_ok(), "no secure randomness available");
     }
-    pub fn keychain_key(_: &str, _: &str) -> Result<[u8; 32], PlatformError> {
-        Err(PlatformError("no keychain on this OS yet".into()))
+    pub fn keychain_key(_: &str, _: &str) -> Result<[u8; 32], KeychainError> {
+        Err(KeychainError {
+            message: "no keychain on this OS yet".into(),
+            retryable: false,
+        })
     }
     pub fn keychain_delete(_: &str, _: &str) {}
 }
