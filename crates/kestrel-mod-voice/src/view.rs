@@ -2,7 +2,7 @@
 //! QuipBarSettings). The design's "WhisperFlow Wrapper" card is "Cloud
 //! (OpenAI-compatible)" (ADR-0032).
 
-use crate::dictation::{self, DownloadView};
+use crate::dictation::{self, DownloadView, KeyState};
 use crate::engine::{KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE, engine_label};
 use crate::models::{self, CATALOG};
 use crate::settings::{
@@ -123,14 +123,24 @@ fn fields(
     let base = cx.new(|cx| {
         TextField::new(window, cx, s.cloud_base_url.clone(), DEFAULT_BASE_URL).on_commit(
             |text, _, cx| {
-                let text = text.trim().to_owned();
-                set_voice_settings(cx, |s| {
-                    s.cloud_base_url = if text.is_empty() {
-                        DEFAULT_BASE_URL.into()
-                    } else {
-                        text
+                let text = text.trim();
+                let text = if text.is_empty() {
+                    DEFAULT_BASE_URL
+                } else {
+                    text
+                };
+                // https:// only (http:// for a server on this Mac), ADR-0059.
+                if let Err(e) = crate::cloud::origin(text) {
+                    let current = voice_settings(cx).cloud_base_url;
+                    if let Some(f) = cx.try_global::<Fields>().map(|f| f.base.clone()) {
+                        f.update(cx, |f, cx| f.set_text(current, cx));
                     }
-                })
+                    return note(format!("Not saved: {e}"), cx);
+                }
+                let text = text.to_owned();
+                set_voice_settings(cx, |s| s.cloud_base_url = text);
+                // The key is bound to the old origin: show whether it still applies.
+                dictation::refresh_key(cx);
             },
         )
     });
@@ -172,10 +182,22 @@ fn fields(
 }
 
 /// Keychain writes can block on a system prompt: run them off the main thread, then
-/// re-read whether a key exists (H6).
+/// re-read whether a key exists (H6). The key is stored bound to the current base URL's
+/// origin and is never sent anywhere else (ADR-0059).
 fn save_key(text: String, cx: &mut App) {
+    let origin = match crate::cloud::origin(&voice_settings(cx).cloud_base_url) {
+        Ok(o) => o,
+        Err(e) => return note(format!("Key not saved: {e}"), cx),
+    };
+    if !crate::cloud::valid_key(&text) {
+        return note(
+            "Key not saved: it contains spaces or control characters",
+            cx,
+        );
+    }
+    let value = crate::cloud::bind_key(&origin, &text);
     keychain_op(
-        move || voice::secret_set(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, &text),
+        move || voice::secret_set(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, &value),
         "API key saved to the Keychain",
         cx,
     );
@@ -484,12 +506,25 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                 list_group(&t)
                     .child(field_row(&t, true, "Base URL", base))
                     .child(field_row(&t, false, "Model", model))
-                    .child(field_row(&t, false, "API key", key).child(if has_key == Some(true) {
+                    .child(field_row(&t, false, "API key", key).child(if has_key
+                        == Some(KeyState::Ready)
+                    {
                         div()
                             .flex()
                             .items_center()
                             .gap(space::SM)
                             .child(badge(&t, "In Keychain", Tone::Neutral))
+                            .child(
+                                button(&t, "voice-key-remove", "Remove", ButtonKind::Secondary)
+                                    .on_click(|_, _, cx| delete_key(cx)),
+                            )
+                            .into_any_element()
+                    } else if has_key == Some(KeyState::OtherProvider) {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(space::SM)
+                            .child(badge(&t, "Saved for another URL", Tone::Neutral))
                             .child(
                                 button(&t, "voice-key-remove", "Remove", ButtonKind::Secondary)
                                     .on_click(|_, _, cx| delete_key(cx)),
@@ -503,7 +538,7 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
             )
             .child(para(muted(
                 &t,
-                "Groq: https://api.groq.com/openai/v1 with whisper-large-v3-turbo. Audio is sent only while you dictate.",
+                "Groq: https://api.groq.com/openai/v1 with whisper-large-v3-turbo. HTTPS only (http:// for a server on this Mac). The key is used only with the URL it was saved for. Audio is uploaded when you finish or retry a dictation.",
             )))
     });
 

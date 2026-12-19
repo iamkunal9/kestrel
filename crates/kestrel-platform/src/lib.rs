@@ -252,6 +252,8 @@ pub enum FnKeyEvent {
 
 /// Watches the fn/Globe key while alive, on its own thread (ADR-0041). Needs Input
 /// Monitoring (listen-only tap) or, as a fallback, Accessibility (pass-through active tap).
+/// If the grant the tap runs on is revoked, the tap shuts itself down and the event
+/// channel closes; the owner should then drop the monitor (ADR-0058).
 pub struct FnKeyMonitor(imp::fn_tap::FnTap);
 
 impl FnKeyMonitor {
@@ -477,14 +479,29 @@ pub mod voice {
         imp::voice::sha256_file(path)
     }
 
+    /// `KESTREL_NO_KEYCHAIN` (isolated test runs) keeps every voice secret call away from
+    /// the real Keychain: reads find nothing, writes and deletes fail.
+    fn keychain_disabled() -> bool {
+        std::env::var_os("KESTREL_NO_KEYCHAIN").is_some()
+    }
+
     /// Secret from the user's keychain (generic password `service`/`account`).
     pub fn secret_get(service: &str, account: &str) -> Option<String> {
+        if keychain_disabled() {
+            return None;
+        }
         imp::voice::secret_get(service, account)
     }
     pub fn secret_set(service: &str, account: &str, value: &str) -> Result<(), PlatformError> {
+        if keychain_disabled() {
+            return Err(PlatformError("KESTREL_NO_KEYCHAIN is set".into()));
+        }
         imp::voice::secret_set(service, account, value)
     }
     pub fn secret_delete(service: &str, account: &str) -> Result<(), PlatformError> {
+        if keychain_disabled() {
+            return Err(PlatformError("KESTREL_NO_KEYCHAIN is set".into()));
+        }
         imp::voice::secret_delete(service, account)
     }
 

@@ -9,7 +9,8 @@ use std::time::Duration;
 
 pub type EngineResult<T> = Result<T, String>;
 
-/// Keychain item holding the cloud API key.
+/// Keychain item holding the cloud API key, bound to its provider's origin
+/// (`cloud::bind_key`, ADR-0059).
 pub const KEYCHAIN_SERVICE: &str = "dev.kestrel.voice";
 pub const KEYCHAIN_ACCOUNT: &str = "cloud-api-key";
 
@@ -135,9 +136,21 @@ struct CloudSession {
 
 impl Transcriber for Cloud {
     fn begin(&self) -> EngineResult<Box<dyn Session>> {
-        let key = voice::secret_get(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)
-            .filter(|k| !k.trim().is_empty())
-            .ok_or("add a cloud API key in Settings › Voice")?;
+        // Checked here too: settings.json can be edited by hand.
+        let origin = crate::cloud::origin(&self.base_url).map_err(|e| format!("cloud: {e}"))?;
+        let stored = voice::secret_get(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT);
+        let key = match crate::cloud::stored_key(stored.as_deref(), &origin) {
+            crate::cloud::StoredKey::Ready(key) => key,
+            crate::cloud::StoredKey::Missing => {
+                return Err("add a cloud API key in Settings › Voice".into());
+            }
+            crate::cloud::StoredKey::OtherProvider => {
+                return Err(
+                    "the saved API key is for another provider: enter it again in Settings › Voice"
+                        .into(),
+                );
+            }
+        };
         Ok(Box::new(CloudSession {
             url: crate::cloud::endpoint(&self.base_url),
             key,
