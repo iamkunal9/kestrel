@@ -43,6 +43,7 @@ icons!(
     "gear",
     "image",
     "kestrel",
+    "kestrel-filled",
     "link",
     "mic",
     "pin",
@@ -64,6 +65,14 @@ icons!(
 );
 
 /// Raw SVG bytes of the app logo, used for the menu-bar template image.
+pub fn logo_filled_svg() -> &'static [u8] {
+    ICONS
+        .iter()
+        .find(|(p, _)| *p == "icons/kestrel-filled.svg")
+        .map(|(_, b)| *b)
+        .unwrap_or_default()
+}
+
 pub fn logo_svg() -> &'static [u8] {
     ICONS
         .iter()

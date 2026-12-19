@@ -73,6 +73,8 @@ pub fn close(cx: &mut App) {
 }
 
 fn open(click: StatusClick, cx: &mut App) {
+    // Pick up accent/appearance changes made in System Settings since the last open.
+    Theme::refresh(cx);
     kestrel_module_api::shell::remember_frontmost(cx);
     // Centre under the icon, clamped to the display (ADR-0008).
     let x = (click.button_x + click.button_width / 2. - WIDTH / 2.)

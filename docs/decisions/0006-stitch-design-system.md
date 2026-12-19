@@ -1,6 +1,6 @@
 # 0006. Stitch "Crisp Neutral Minimalism" design system as the single source of UI tokens
 
-- **Status:** Accepted
+- **Status:** Accepted (colour tokens superseded by 0046)
 - **Date:** 2026-12-19
 
 ## Context

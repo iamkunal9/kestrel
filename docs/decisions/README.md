@@ -9,7 +9,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0003](0003-minimal-dependency-policy.md) | Minimal-dependency policy: system frameworks and small hand-rolled code first | Accepted | 2026-12-19 |
 | [0004](0004-macos-first-platform-abstraction.md) | macOS first, OS code behind a platform abstraction for Windows/Linux later | Accepted | 2026-12-19 |
 | [0005](0005-modular-feature-modules.md) | Feature modules with a static registry (path to a Raycast-style launcher) | Accepted | 2026-12-19 |
-| [0006](0006-stitch-design-system.md) | Stitch "Crisp Neutral Minimalism" design system as the single source of UI tokens | Accepted | 2026-12-19 |
+| [0006](0006-stitch-design-system.md) | Stitch "Crisp Neutral Minimalism" design system as the single source of UI tokens | Accepted (colour tokens superseded by 0046) | 2026-12-19 |
 | [0007](0007-product-name-kestrel.md) | Product name: Kestrel (working name) | Accepted (2026-12-19: user asked to proceed with the recommended defaults) | 2026-12-19 |
 | [0008](0008-display-aware-notch-layout.md) | Display-aware placement: notch, safe area and per-screen geometry queried at runtime | Accepted | 2026-12-19 |
 | [0009](0009-gpui-crates-io-pinned.md) | GPUI 0.3.0 from crates.io, pinned, minimal features, hand-built components | Accepted | 2026-12-19 |
@@ -45,6 +45,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0043](0043-clipboard-hardening-text-cap-log-recovery-keychain-retry.md) | Clipboard hardening: 8 MB text cap, log resync with backups, Keychain retry, event-driven watcher | Accepted | 2026-12-19 |
 | [0044](0044-capture-save-fallback-shared-base-buffer-ocr-process-group.md) | Capture robustness: capture timeout, atomic saves with Desktop fallback, one shared base buffer, OCR helper process group | Accepted | 2026-12-19 |
 | [0045](0045-malloc-space-efficient-single-instance-logs.md) | Runtime hygiene: `MallocSpaceEfficient`, one instance per user, file log + crash record | Accepted | 2026-12-19 |
+| [0046](0046-macos-native-palette-system-accent.md) | macOS-native neutral palette that follows the system accent colour | Accepted | 2026-12-19 |
 
 ## Known decisions without an ADR yet
 - Closed-lid keep-awake (needs a privileged helper: `SMAppService.daemon` or sudoers rule for `pmset -a disablesleep`, plus a crash-safe watchdog) — out of v1 per ADR-0017.

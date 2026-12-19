@@ -104,6 +104,10 @@ pub struct StatusItemConfig {
     pub tooltip: &'static str,
     /// Monochrome SVG used as a template image (adapts to light/dark menu bars).
     pub icon_svg: &'static [u8],
+    /// Template variant shown while something is active (e.g. Keep Awake). macOS menu-bar
+    /// extras signal state with a different template glyph, never a tint (a tinted
+    /// template renders black on a dark menu bar).
+    pub active_icon_svg: &'static [u8],
 }
 
 /// The menu-bar icon. Lives until dropped.
@@ -615,6 +619,11 @@ pub mod files {
 }
 
 /// Tint the menu-bar icon while a session is active.
+/// The user's system accent colour as 0xRRGGBB, if the OS has one.
+pub fn system_accent() -> Option<u32> {
+    imp::system_accent()
+}
+
 pub fn set_status_item_active(active: bool) {
     imp::set_status_item_active(active)
 }

@@ -279,9 +279,9 @@ pub fn checkbox(t: &Theme, checked: bool, enabled: bool) -> Div {
         .items_center()
         .justify_center()
         .when(checked, |d| {
-            d.bg(c.on_surface)
-                .border_color(c.on_surface)
-                .child(icon("check", 12., c.surface))
+            d.bg(c.accent)
+                .border_color(c.accent)
+                .child(icon("check", 12., c.on_accent))
         })
         .when(!checked, |d| d.border_color(c.outline))
         .when(!enabled, |d| d.opacity(0.4))

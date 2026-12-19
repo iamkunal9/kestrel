@@ -67,6 +67,12 @@ impl StatusItem {
         let target: Retained<StatusTarget> = unsafe { msg_send![super(target), init] };
         if let Some(button) = item.button(mtm) {
             BUTTON.with(|b| *b.borrow_mut() = objc2::rc::Weak::from_retained(&button));
+            if let (Some(n), Some(a)) = (
+                template_image(config.icon_svg),
+                template_image(config.active_icon_svg),
+            ) {
+                IMAGES.with(|i| *i.borrow_mut() = Some((n, a)));
+            }
             match template_image(config.icon_svg) {
                 Some(img) => button.setImage(Some(&img)),
                 None => button.setTitle(&NSString::from_str("K")),
@@ -117,21 +123,40 @@ fn template_image(svg: &[u8]) -> Option<Retained<NSImage>> {
 thread_local! {
     static BUTTON: std::cell::RefCell<objc2::rc::Weak<objc2_app_kit::NSStatusBarButton>> =
         std::cell::RefCell::new(objc2::rc::Weak::default());
+    /// (normal, active) template images.
+    static IMAGES: std::cell::RefCell<Option<(Retained<NSImage>, Retained<NSImage>)>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-/// Tint the menu-bar icon with the system accent colour while something is active
-/// (e.g. a Keep Awake session). Main thread only; a no-op before `install`.
+/// Swap to the filled template glyph while something is active (e.g. a Keep Awake
+/// session). Template images keep adapting to light/dark menu bars. Main thread only;
+/// a no-op before `install`.
 pub fn set_active(active: bool) {
     let Some(button) = BUTTON.with(|b| b.borrow().load()) else {
         return;
     };
-    let color: Option<Retained<AnyObject>> = if active {
-        objc2::runtime::AnyClass::get(c"NSColor")
-            // SAFETY: +[NSColor controlAccentColor] is a plain class getter.
-            .map(|cls| unsafe { msg_send![cls, controlAccentColor] })
-    } else {
-        None
-    };
-    // SAFETY: -[NSButton setContentTintColor:] accepts nil to reset.
-    let _: () = unsafe { msg_send![&button, setContentTintColor: color.as_deref()] };
+    IMAGES.with(|i| {
+        if let Some((normal, filled)) = &*i.borrow() {
+            button.setImage(Some(if active { filled } else { normal }));
+        }
+    });
+}
+
+/// The user's accent colour (`NSColor.controlAccentColor`) as 0xRRGGBB in sRGB.
+pub fn system_accent() -> Option<u32> {
+    use objc2::runtime::AnyClass;
+    let ns_color = AnyClass::get(c"NSColor")?;
+    let space_cls = AnyClass::get(c"NSColorSpace")?;
+    // SAFETY: documented class getters and conversions; all return autoreleased objects.
+    unsafe {
+        let accent: Option<Retained<AnyObject>> = msg_send![ns_color, controlAccentColor];
+        let srgb: Option<Retained<AnyObject>> = msg_send![space_cls, sRGBColorSpace];
+        let rgb: Option<Retained<AnyObject>> = msg_send![&*accent?, colorUsingColorSpace: &*srgb?];
+        let rgb = rgb?;
+        let ch = |v: f64| ((v.clamp(0.0, 1.0) * 255.0).round() as u32) & 0xFF;
+        let r: f64 = msg_send![&*rgb, redComponent];
+        let g: f64 = msg_send![&*rgb, greenComponent];
+        let b: f64 = msg_send![&*rgb, blueComponent];
+        Some(ch(r) << 16 | ch(g) << 8 | ch(b))
+    }
 }

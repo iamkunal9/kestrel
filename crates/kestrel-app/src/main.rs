@@ -64,6 +64,13 @@ fn main() {
             let settings = AppSettings::load(kestrel_platform::data_dir().join("settings.json"));
             let mode = theme_mode(settings.settings.appearance);
             cx.set_global(settings);
+            // Follow the user's macOS accent colour (ADR-0046).
+            cx.set_global(kestrel_ui::theme::AccentSource(
+                kestrel_platform::system_accent,
+            ));
+            if let Some(accent) = kestrel_platform::system_accent() {
+                cx.set_global(kestrel_ui::theme::SystemAccent(accent));
+            }
             kestrel_ui::init(mode, cx);
 
             let mut registry = ModuleRegistry::default();
@@ -78,6 +85,7 @@ fn main() {
                 StatusItemConfig {
                     tooltip: "Kestrel",
                     icon_svg: kestrel_ui::logo_svg(),
+                    active_icon_svg: kestrel_ui::logo_filled_svg(),
                 },
                 clicks_tx,
             );

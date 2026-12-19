@@ -109,3 +109,7 @@ pub mod instance {
         ActivationObserver
     }
 }
+
+pub fn system_accent() -> Option<u32> {
+    None
+}

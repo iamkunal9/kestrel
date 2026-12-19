@@ -23,6 +23,7 @@ pub use power::AwakeAssertion;
 pub use power::{PowerSourceWatch, battery};
 pub use status_item::StatusItem;
 pub use status_item::set_active as set_status_item_active;
+pub use status_item::system_accent;
 
 pub fn data_dir() -> std::path::PathBuf {
     std::env::var_os("HOME")
