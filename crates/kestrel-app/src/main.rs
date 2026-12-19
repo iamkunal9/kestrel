@@ -281,7 +281,9 @@ fn dev_open_on_launch(cx: &mut App) {
         ("menu", _) => {
             // After the first run-loop turn so the status item has a window.
             cx.spawn(async move |cx| {
-                cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(500))
+                    .await;
                 cx.update(|cx| {
                     let entries = menu::entries(cx);
                     if let Some(icon) = cx.try_global::<MenuBarIcon>() {
