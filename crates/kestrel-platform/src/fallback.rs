@@ -34,7 +34,12 @@ impl StatusItem {
     pub fn anchor(&self) -> Option<StatusClick> {
         None
     }
-    pub fn install(_: StatusItemConfig, _: async_channel::Sender<StatusClick>) -> Self {
+    pub fn show_menu(&self, _: &[MenuEntry]) {}
+    pub fn install(
+        _: StatusItemConfig,
+        _: async_channel::Sender<StatusClick>,
+        _: async_channel::Sender<u32>,
+    ) -> Self {
         log::warn!("status item not implemented on this OS yet");
         Self
     }

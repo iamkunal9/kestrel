@@ -386,3 +386,33 @@ pub fn muted(t: &Theme, text: impl Into<SharedString>) -> Div {
         .text_color(t.colors.on_surface_variant)
         .child(text.into())
 }
+
+/// Small themed tooltip view; use with `.tooltip(tooltip("Quit Kestrel ⌘Q"))`.
+pub struct Tooltip(SharedString);
+
+impl gpui::Render for Tooltip {
+    fn render(
+        &mut self,
+        _: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl gpui::IntoElement {
+        let t = Theme::get(cx);
+        div()
+            .px(space::SM)
+            .py(px(4.))
+            .rounded(radius::SM)
+            .border(HAIRLINE)
+            .border_color(t.colors.outline_variant)
+            .bg(t.colors.surface_container_high)
+            .text_color(t.colors.on_surface)
+            .t_label_sm()
+            .child(self.0.clone())
+    }
+}
+
+pub fn tooltip(
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
+    let text = text.into();
+    move |_, cx| gpui::AppContext::new(cx, |_| Tooltip(text.clone())).into()
+}

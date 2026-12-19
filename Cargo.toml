@@ -26,7 +26,7 @@ block2           = "0.6"
 raw-window-handle = "0.6"
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSGeometry", "NSDictionary", "NSValue", "NSArray", "NSObject", "NSData", "NSNotification", "NSEnumerator", "NSURL", "NSError", "NSDistributedNotificationCenter", "NSOperation", "block2", "objc2-core-foundation"] }
 objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] } # ADR-0037
-objc2-app-kit    = { version = "0.3.2", default-features = false, features = ["std", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSResponder", "NSWindow", "NSScreen", "NSImage", "NSCell", "NSGraphics", "NSApplication", "NSRunningApplication", "NSWorkspace", "NSPasteboard", "NSPasteboardItem", "block2", "libc", "objc2-core-foundation"] }
+objc2-app-kit    = { version = "0.3.2", default-features = false, features = ["std", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSView", "NSResponder", "NSWindow", "NSScreen", "NSImage", "NSCell", "NSGraphics", "NSApplication", "NSRunningApplication", "NSWorkspace", "NSPasteboard", "NSPasteboardItem", "NSMenu", "NSMenuItem", "block2", "libc", "objc2-core-foundation"] }
 # Voice (ADR-0021, ADR-0032): mic capture; whisper-rs only behind the `whisper` feature.
 cpal       = { version = "0.18.2", default-features = false }
 whisper-rs = { version = "0.16.0", default-features = false }

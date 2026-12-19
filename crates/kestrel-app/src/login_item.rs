@@ -50,7 +50,7 @@ pub fn refresh(cx: &mut App) {
     cx.default_global::<CachedStatus>().refreshing = Some(task);
 }
 
-fn toggle(cx: &mut App) {
+pub fn toggle(cx: &mut App) {
     // An action, not a render: exact OS state is worth the round-trip here.
     let on = login_item::status() != LoginItemStatus::Enabled;
     let result = login_item::set(on);
@@ -136,4 +136,16 @@ pub fn row(t: &Theme, first: bool, cx: &App) -> impl IntoElement + use<> {
                         .child(checkbox(t, checked, usable)),
                 ),
         )
+}
+
+/// Cached status for menus and onboarding (`None` until the first check lands).
+pub fn cached_status(cx: &App) -> Option<LoginItemStatus> {
+    cx.try_global::<CachedStatus>().and_then(|c| c.status)
+}
+
+/// Turn launch-at-login on or off (no-op if already in that state).
+pub fn set(on: bool, cx: &mut App) {
+    if (login_item::status() == LoginItemStatus::Enabled) != on {
+        toggle(cx);
+    }
 }

@@ -54,6 +54,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0052](0052-hybrid-opt-level.md) | Hybrid optimisation: opt-level 3 for hot crates, "z" for the rest | Accepted | 2026-12-19 |
 | [0053](0053-notch-hud-taller-balanced.md) | Notch HUD: band drops below the notch; balanced wings | Accepted | 2026-12-20 |
 | [0054](0054-stay-on-gpui-0-3-0-after-evaluating-main.md) | Stay on GPUI 0.3.0 after evaluating `main`; compare frame cost in instructions, not CPU % | Proposed | 2026-12-20 |
+| [0055](0055-menu-bar-context-menu-quit-launch-at-login.md) | Menu-bar context menu, visible Quit, launch at login chosen during onboarding | Accepted | 2026-12-20 |
 
 ## Known decisions without an ADR yet
 - Closed-lid keep-awake (needs a privileged helper: `SMAppService.daemon` or sudoers rule for `pmset -a disablesleep`, plus a crash-safe watchdog) — out of v1 per ADR-0017.

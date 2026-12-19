@@ -2,6 +2,7 @@
 //! enabled modules need (Grant buttons, re-checked when the window regains focus), and
 //! where Kestrel lives. Opened once (settings `onboarded`), destroyed on close (ADR-0012).
 
+use gpui::prelude::FluentBuilder;
 use gpui::{
     App, AppContext, Bounds, Context, Global, InteractiveElement, IntoElement, ParentElement,
     Render, SharedString, StatefulInteractiveElement, Styled, TitlebarOptions, Window,
@@ -82,7 +83,11 @@ fn blurb(id: &str) -> &'static str {
     }
 }
 
-pub struct Onboarding;
+pub struct Onboarding {
+    /// "Launch Kestrel at login" choice, applied when the window is dismissed. On by
+    /// default: a menu-bar utility is expected to be there after a restart (ADR-0055).
+    launch_at_login: bool,
+}
 
 impl Onboarding {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -96,7 +101,17 @@ impl Onboarding {
         })
         .detach();
         kestrel_module_api::permissions::refresh_permissions(cx);
-        Self
+        Self {
+            launch_at_login: true,
+        }
+    }
+
+    /// Apply the launch-at-login choice (only possible from the signed app bundle).
+    fn apply(&self, bundled: bool, cx: &mut App) {
+        if bundled {
+            crate::login_item::set(self.launch_at_login, cx);
+            crate::login_item::refresh(cx);
+        }
     }
 
     fn permissions(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -296,7 +311,7 @@ impl Render for Onboarding {
                     .flex_none()
                     .flex()
                     .items_center()
-                    .justify_end()
+                    .justify_between()
                     .gap(space::SM)
                     .px(space::XL)
                     .py(space::MD)
@@ -304,15 +319,39 @@ impl Render for Onboarding {
                     .border_color(c.outline_variant)
                     .bg(c.surface_container_low)
                     .child(
-                        button(&t, "onb-settings", "Open Settings", ButtonKind::Secondary)
-                            .on_click(|_, window, cx| {
-                                window.remove_window();
-                                crate::settings_window::open(Some("general"), cx);
-                            }),
+                        div()
+                            .id("onb-login")
+                            .flex()
+                            .items_center()
+                            .gap(space::SM)
+                            .when(bundled, |d| {
+                                d.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
+                                    this.launch_at_login = !this.launch_at_login;
+                                    cx.notify();
+                                }))
+                            })
+                            .child(checkbox(&t, bundled && self.launch_at_login, bundled))
+                            .child(div().t_body_md().text_color(c.on_surface).child("Launch Kestrel at login")),
                     )
                     .child(
-                        button(&t, "onb-done", "Get Started", ButtonKind::Primary)
-                            .on_click(|_, window, _| window.remove_window()),
+                        div()
+                            .flex()
+                            .gap(space::SM)
+                            .child(
+                                button(&t, "onb-settings", "Open Settings", ButtonKind::Secondary)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.apply(bundled, cx);
+                                        window.remove_window();
+                                        crate::settings_window::open(Some("general"), cx);
+                                    })),
+                            )
+                            .child(
+                                button(&t, "onb-done", "Get Started", ButtonKind::Primary)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.apply(bundled, cx);
+                                        window.remove_window();
+                                    })),
+                            ),
                     ),
             )
     }

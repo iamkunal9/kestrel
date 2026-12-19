@@ -220,13 +220,19 @@ impl Popover {
                     .gap(space::SM)
                     .children(self.telemetry.clone())
                     .child(
-                        icon_button(t, "open-settings", "sliders").on_click(cx.listener(
-                            |_, _, window, cx| {
+                        icon_button(t, "open-settings", "sliders")
+                            .tooltip(kestrel_ui::components::tooltip("Settings  ⌘,"))
+                            .on_click(cx.listener(|_, _, window, cx| {
                                 mark_closed(Some(window.window_handle()), cx);
                                 window.remove_window();
                                 crate::settings_window::open(None, cx);
-                            },
-                        )),
+                            })),
+                    )
+                    // Quit lives in plain sight (also: right-click the menu-bar icon, ⌘Q).
+                    .child(
+                        icon_button(t, "quit-app", "power")
+                            .tooltip(kestrel_ui::components::tooltip("Quit Kestrel  ⌘Q"))
+                            .on_click(|_, _, cx| cx.quit()),
                     ),
             )
     }

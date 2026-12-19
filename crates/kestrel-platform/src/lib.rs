@@ -98,6 +98,23 @@ pub struct StatusClick {
     /// Bottom edge of the menu bar on that display.
     pub menu_bar_bottom: f32,
     pub display_width: f32,
+    /// Right-click or Control-click: show the context menu instead of the popover.
+    pub secondary: bool,
+}
+
+/// One row of the status item's context menu.
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuEntry {
+    Item {
+        /// Returned on the picks channel when chosen.
+        tag: u32,
+        title: String,
+        /// Key equivalent shown on the right (with ⌘), e.g. "q" or ",".
+        key: Option<&'static str>,
+        checked: bool,
+        enabled: bool,
+    },
+    Separator,
 }
 
 pub struct StatusItemConfig {
@@ -115,8 +132,17 @@ pub struct StatusItem(#[allow(dead_code)] imp::StatusItem);
 
 impl StatusItem {
     /// Must be called on the main thread.
-    pub fn install(config: StatusItemConfig, clicks: async_channel::Sender<StatusClick>) -> Self {
-        Self(imp::StatusItem::install(config, clicks))
+    pub fn install(
+        config: StatusItemConfig,
+        clicks: async_channel::Sender<StatusClick>,
+        menu_picks: async_channel::Sender<u32>,
+    ) -> Self {
+        Self(imp::StatusItem::install(config, clicks, menu_picks))
+    }
+
+    /// Show a native menu under the icon; the chosen entry's tag arrives on `menu_picks`.
+    pub fn show_menu(&self, entries: &[MenuEntry]) {
+        self.0.show_menu(entries)
     }
 
     /// Where the icon currently is (None if hidden, e.g. behind the notch).

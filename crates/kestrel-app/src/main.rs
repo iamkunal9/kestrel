@@ -4,6 +4,7 @@ mod commands;
 mod hotkeys;
 mod logger;
 mod login_item;
+mod menu;
 mod modules;
 mod onboarding;
 mod popover;
@@ -75,6 +76,7 @@ fn main() {
             }
 
             let (clicks_tx, clicks_rx) = async_channel::unbounded();
+            let (picks_tx, picks_rx) = async_channel::unbounded();
             let icon = StatusItem::install(
                 StatusItemConfig {
                     tooltip: "Kestrel",
@@ -82,6 +84,7 @@ fn main() {
                     active_icon_svg: kestrel_ui::logo_filled_svg(),
                 },
                 clicks_tx,
+                picks_tx,
             );
             cx.set_global(MenuBarIcon(icon));
             cx.set_global(kestrel_module_api::shell::ShellHooks {
@@ -146,10 +149,28 @@ fn main() {
 
             cx.spawn(async move |cx| {
                 while let Ok(click) = clicks_rx.recv().await {
-                    cx.update(|cx| popover::toggle(click, cx));
+                    cx.update(|cx| {
+                        if click.secondary {
+                            popover::close(cx);
+                            let entries = menu::entries(cx);
+                            if let Some(icon) = cx.try_global::<MenuBarIcon>() {
+                                icon.0.show_menu(&entries);
+                            }
+                        } else {
+                            popover::toggle(click, cx);
+                        }
+                    });
                 }
             })
             .detach();
+            cx.spawn(async move |cx| {
+                while let Ok(tag) = picks_rx.recv().await {
+                    cx.update(|cx| menu::handle(tag, cx));
+                }
+            })
+            .detach();
+            // So the menu's Launch at Login checkmark is right on first open.
+            login_item::refresh(cx);
         });
 }
 
@@ -196,7 +217,7 @@ pub fn apply_accent_setting(cx: &mut App) {
 
 /// ⌥Space: open under the menu-bar icon, or centred on the main display if the icon is
 /// hidden (e.g. pushed behind the notch by other status items).
-fn toggle_popover_from_hotkey(cx: &mut App) {
+pub fn toggle_popover_from_hotkey(cx: &mut App) {
     let anchor = cx
         .try_global::<MenuBarIcon>()
         .and_then(|m| m.0.anchor())
@@ -208,6 +229,7 @@ fn toggle_popover_from_hotkey(cx: &mut App) {
                 button_width: 24.,
                 menu_bar_bottom: d.menu_bar_height,
                 display_width: d.width,
+                secondary: false,
             })
         });
     if let Some(click) = anchor {
@@ -235,6 +257,7 @@ fn dev_open_on_launch(cx: &mut App) {
                 button_width: 24.,
                 menu_bar_bottom: d.menu_bar_height,
                 display_width: d.width,
+                secondary: false,
             };
             popover::toggle(click, cx);
         }
@@ -255,6 +278,19 @@ fn dev_open_on_launch(cx: &mut App) {
             );
         }
         ("onboarding", _) => onboarding::open(cx),
+        ("menu", _) => {
+            // After the first run-loop turn so the status item has a window.
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                cx.update(|cx| {
+                    let entries = menu::entries(cx);
+                    if let Some(icon) = cx.try_global::<MenuBarIcon>() {
+                        icon.0.show_menu(&entries);
+                    }
+                });
+            })
+            .detach();
+        }
         // `hotkey:<id>` runs a registered global shortcut, e.g. clipboard.quick_paste.
         ("hotkey", Some(id)) => {
             let run = cx
