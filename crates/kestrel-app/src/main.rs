@@ -1,6 +1,7 @@
 //! Kestrel — all-in-one menu-bar utility. See `docs/PLAN.md` and `docs/decisions/`.
 
 mod commands;
+mod hotkeys;
 mod logger;
 mod modules;
 mod popover;
@@ -58,6 +59,23 @@ fn main() {
                 clicks_tx,
             );
             cx.set_global(MenuBarIcon(icon));
+            cx.set_global(kestrel_module_api::shell::ShellHooks {
+                open_settings: std::rc::Rc::new(settings_window::open),
+                close_popover: std::rc::Rc::new(popover::close),
+                toggle_popover: std::rc::Rc::new(toggle_popover_from_hotkey),
+            });
+
+            let (hk_tx, hk_rx) = async_channel::unbounded();
+            kestrel_platform::hotkeys::init(hk_tx);
+            hotkeys::sync(cx);
+            // Settings changes (module toggles, shortcut edits) re-register shortcuts.
+            cx.observe_global::<AppSettings>(hotkeys::sync).detach();
+            cx.spawn(async move |cx| {
+                while let Ok(event) = hk_rx.recv().await {
+                    cx.update(|cx| hotkeys::dispatch(event, cx));
+                }
+            })
+            .detach();
             log::info!("status item ready {:.1?} after launch", started.elapsed());
 
             // Activate modules after the first run-loop turn, off the cold-start path.
@@ -79,6 +97,27 @@ fn main() {
             })
             .detach();
         });
+}
+
+/// ⌥Space: open under the menu-bar icon, or centred on the main display if the icon is
+/// hidden (e.g. pushed behind the notch by other status items).
+fn toggle_popover_from_hotkey(cx: &mut App) {
+    let anchor = cx
+        .try_global::<MenuBarIcon>()
+        .and_then(|m| m.0.anchor())
+        .or_else(|| {
+            let d = kestrel_platform::displays().into_iter().next()?;
+            Some(kestrel_platform::StatusClick {
+                display_id: d.id,
+                button_x: d.width / 2. - 12.,
+                button_width: 24.,
+                menu_bar_bottom: d.menu_bar_height,
+                display_width: d.width,
+            })
+        });
+    if let Some(click) = anchor {
+        popover::toggle(click, cx);
+    }
 }
 
 /// Dev aid for screenshots/tests: `KESTREL_OPEN=popover|settings[:pane]` opens a surface

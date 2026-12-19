@@ -28,6 +28,9 @@ impl AwakeAssertion {
 
 pub struct StatusItem;
 impl StatusItem {
+    pub fn anchor(&self) -> Option<StatusClick> {
+        None
+    }
     pub fn install(_: StatusItemConfig, _: async_channel::Sender<StatusClick>) -> Self {
         log::warn!("status item not implemented on this OS yet");
         Self

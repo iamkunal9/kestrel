@@ -28,6 +28,8 @@ pub struct Settings {
     pub launch_at_login: bool,
     /// Module ids the user switched off.
     pub disabled_modules: Vec<String>,
+    /// User-chosen global shortcuts, hotkey id → chord ("cmd-shift-v"); "" disables.
+    pub hotkeys: BTreeMap<String, String>,
     /// Per-module settings, keyed by module id.
     pub modules: BTreeMap<String, serde_json::Value>,
 }
@@ -40,6 +42,7 @@ impl Default for Settings {
             show_metrics: true,
             launch_at_login: false,
             disabled_modules: Vec::new(),
+            hotkeys: BTreeMap::new(),
             modules: BTreeMap::new(),
         }
     }

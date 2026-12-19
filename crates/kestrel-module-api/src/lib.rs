@@ -6,6 +6,7 @@
 //! Adding a module never requires editing the popover, settings window or search.
 
 mod settings;
+pub mod shell;
 
 pub use settings::{AppSettings, settings, update_settings};
 
@@ -68,6 +69,39 @@ impl Command {
     }
 }
 
+/// Callback for a global shortcut.
+pub type HotkeyFn = Rc<dyn Fn(&mut App)>;
+
+/// A global shortcut a module offers. The shell registers it (Carbon on macOS) using the
+/// user's override from settings or `default_chord`, and shows it in General settings.
+#[derive(Clone)]
+pub struct Hotkey {
+    /// Stable id, e.g. `"clipboard.quick_paste"`.
+    pub id: &'static str,
+    pub title: &'static str,
+    /// GPUI-style chord, e.g. `"cmd-shift-v"`.
+    pub default_chord: &'static str,
+    pub run: HotkeyFn,
+}
+
+impl Hotkey {
+    pub fn new(
+        id: &'static str,
+        title: &'static str,
+        default_chord: &'static str,
+        run: impl Fn(&mut App) + 'static,
+    ) -> Self {
+        Self {
+            id,
+            title,
+            default_chord,
+            run: Rc::new(run),
+        }
+    }
+}
+
+pub use kestrel_platform::Permission;
+
 /// Implemented by every feature module. Only `id`, `name`, `icon`, `card` and
 /// `settings_pane` are required; everything else has a do-nothing default.
 pub trait Module: 'static {
@@ -98,6 +132,14 @@ pub trait Module: 'static {
     /// something (e.g. "Awake · until 2:05 PM"). `None` when idle.
     fn status(&self, _cx: &App) -> Option<SharedString> {
         None
+    }
+    /// Global shortcuts this module offers.
+    fn hotkeys(&self) -> Vec<Hotkey> {
+        Vec::new()
+    }
+    /// macOS privacy permissions this module needs (shown in onboarding / General).
+    fn permissions(&self) -> &'static [Permission] {
+        &[]
     }
     /// Commands contributed to unified search / the launcher.
     fn commands(&self, _cx: &App) -> Vec<Command> {

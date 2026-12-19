@@ -74,6 +74,9 @@ pub fn open(pane: Option<&'static str>, cx: &mut App) {
 
 pub struct SettingsWindow {
     pane: SharedString,
+    focus: gpui::FocusHandle,
+    /// Hotkey id whose shortcut is being recorded.
+    recording: Option<&'static str>,
     telemetry: Telemetry,
     _ticker: Task<()>,
 }
@@ -82,6 +85,11 @@ impl SettingsWindow {
     fn new(pane: SharedString, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe_window_appearance(window, |_, _, cx| Theme::refresh(cx))
             .detach();
+        // Permissions change in System Settings; re-check whenever we regain focus.
+        cx.observe_window_activation(window, |_, _, cx| cx.notify())
+            .detach();
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         let ticker = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(telemetry::INTERVAL).await;
@@ -98,6 +106,8 @@ impl SettingsWindow {
         });
         Self {
             pane,
+            focus,
+            recording: None,
             telemetry: Telemetry::new(),
             _ticker: ticker,
         }
@@ -246,19 +256,17 @@ impl SettingsWindow {
                         .into_any_element(),
                 ),
             ))
-            .child(section_title(t, "Global Command Deck"))
             .child(
-                list_group(t)
-                    .child(
-                        row(
-                            true,
-                            "Toggle Kestrel popover",
-                            Some("Global hotkeys arrive in Phase 2"),
-                        )
-                        .child(keycap(t, "⌥Space")),
-                    )
-                    .child(row(false, "Focus search bar", None).child(keycap(t, "⌘K"))),
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(section_title(t, "Global Shortcuts"))
+                    .child(muted(t, "Click a shortcut to change it · Backspace clears")),
             )
+            .child(self.shortcuts(t, cx))
+            .child(section_title(t, "Permissions"))
+            .child(self.permissions(t, cx))
             .child(section_title(t, "Appearance"))
             .child(segmented(
                 t,
@@ -385,6 +393,156 @@ impl SettingsWindow {
     }
 }
 
+impl SettingsWindow {
+    fn shortcuts(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let c = t.colors;
+        let rows: Vec<_> = cx
+            .try_global::<crate::hotkeys::AppHotkeys>()
+            .map(|h| {
+                h.list
+                    .iter()
+                    .map(|r| {
+                        (
+                            r.hotkey.id,
+                            r.hotkey.title,
+                            r.chord.as_ref().map(|c| c.label()),
+                            r.error.clone(),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        list_group(t).children(rows.into_iter().enumerate().map(
+            |(i, (id, title, label, error))| {
+                let recording = self.recording == Some(id);
+                let shown = if recording {
+                    "Press keys…".to_string()
+                } else {
+                    label.unwrap_or_else(|| "Off".into())
+                };
+                list_row(t, i == 0)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .child(div().t_body_md().text_color(c.on_surface).child(title))
+                            .children(
+                                error.map(|e| div().t_body_sm().text_color(c.error).child(e)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("hk-{id}")))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.recording = if this.recording == Some(id) {
+                                    None
+                                } else {
+                                    Some(id)
+                                };
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                            }))
+                            .child(keycap(t, shown).when(recording, |k| {
+                                k.border_color(c.primary).text_color(c.on_surface)
+                            })),
+                    )
+            },
+        ))
+    }
+
+    fn permissions(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        use kestrel_platform::{Permission, PermissionState, permissions};
+        let c = t.colors;
+        let mut needed: Vec<(Permission, Vec<&'static str>)> = Vec::new();
+        for m in ModuleRegistry::enabled(cx) {
+            for p in m.permissions() {
+                match needed.iter_mut().find(|(q, _)| q == p) {
+                    Some((_, who)) => who.push(m.name()),
+                    None => needed.push((*p, vec![m.name()])),
+                }
+            }
+        }
+        if needed.is_empty() {
+            return list_group(t).child(
+                list_row(t, true).child(muted(t, "No enabled module needs extra permissions.")),
+            );
+        }
+        list_group(t).children(needed.into_iter().enumerate().map(|(i, (p, who))| {
+            let state = permissions::check(p);
+            let granted = state == PermissionState::Granted;
+            list_row(t, i == 0)
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(div().t_body_md().text_color(c.on_surface).child(p.label()))
+                        .child(muted(t, format!("Used by {}", who.join(", ")))),
+                )
+                .child(if granted {
+                    badge(t, "Granted", Tone::Neutral).into_any_element()
+                } else {
+                    kestrel_ui::components::button(
+                        t,
+                        SharedString::from(format!("perm-{}", p.label())),
+                        "Grant…",
+                        kestrel_ui::components::ButtonKind::Primary,
+                    )
+                    .on_click(move |_, _, _| {
+                        permissions::request(p);
+                        permissions::open_settings(p);
+                    })
+                    .into_any_element()
+                })
+        }))
+    }
+
+    fn on_key(&mut self, event: &gpui::KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.recording else { return };
+        let k = &event.keystroke;
+        let m = k.modifiers;
+        let chord = match k.key.as_str() {
+            "escape" => {
+                self.recording = None;
+                cx.notify();
+                return;
+            }
+            "backspace" => String::new(),
+            key => {
+                let mut parts = Vec::new();
+                if m.control {
+                    parts.push("ctrl");
+                }
+                if m.alt {
+                    parts.push("alt");
+                }
+                if m.shift {
+                    parts.push("shift");
+                }
+                if m.platform {
+                    parts.push("cmd");
+                }
+                // Require a modifier so plain typing never becomes global.
+                if parts.is_empty() {
+                    return;
+                }
+                parts.push(key);
+                let text = parts.join("-");
+                if kestrel_platform::Chord::parse(&text).is_none() {
+                    return;
+                }
+                text
+            }
+        };
+        self.recording = None;
+        update_settings(cx, |s| {
+            s.hotkeys.insert(id.to_owned(), chord);
+        });
+        cx.stop_propagation();
+        cx.notify();
+    }
+}
+
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::get(cx);
@@ -399,6 +557,8 @@ impl Render for SettingsWindow {
             }
         };
         div()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
             .size_full()
             .flex()
             .bg(c.surface)

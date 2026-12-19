@@ -58,7 +58,16 @@ pub fn toggle(click: StatusClick, cx: &mut App) {
     open(click, cx);
 }
 
+/// Close the popover if it is open (used by modules via `shell::close_popover`).
+pub fn close(cx: &mut App) {
+    if let Some(handle) = cx.default_global::<PopoverState>().window.take() {
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
+        mark_closed(cx);
+    }
+}
+
 fn open(click: StatusClick, cx: &mut App) {
+    kestrel_module_api::shell::remember_frontmost(cx);
     // Centre under the icon, clamped to the display (ADR-0008).
     let x = (click.button_x + click.button_width / 2. - WIDTH / 2.)
         .clamp(EDGE, (click.display_width - WIDTH - EDGE).max(EDGE));

@@ -1,5 +1,10 @@
 mod displays;
+pub mod fn_tap;
+pub mod hotkeys;
+pub mod input;
 mod metrics;
+pub mod overlay;
+pub mod permissions;
 mod power;
 mod status_item;
 

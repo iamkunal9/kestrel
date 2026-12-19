@@ -84,6 +84,15 @@ impl StatusItem {
     }
 }
 
+impl StatusItem {
+    /// Current button position, for opening the popover from a hotkey.
+    pub fn anchor(&self) -> Option<StatusClick> {
+        let mtm = MainThreadMarker::new()?;
+        let window = self.item.button(mtm)?.window()?;
+        click_for(&window.frame(), mtm)
+    }
+}
+
 impl Drop for StatusItem {
     fn drop(&mut self) {
         NSStatusBar::systemStatusBar().removeStatusItem(&self.item);

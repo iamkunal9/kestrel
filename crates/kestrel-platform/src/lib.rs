@@ -4,6 +4,9 @@
 //! its own submodule; today only macOS is implemented, other targets get inert fallbacks
 //! so the rest of the workspace still type-checks.
 
+pub mod keys;
+
+pub use keys::{Chord, Mods};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -111,6 +114,11 @@ impl StatusItem {
     pub fn install(config: StatusItemConfig, clicks: async_channel::Sender<StatusClick>) -> Self {
         Self(imp::StatusItem::install(config, clicks))
     }
+
+    /// Where the icon currently is (None if hidden, e.g. behind the notch).
+    pub fn anchor(&self) -> Option<StatusClick> {
+        self.0.anchor()
+    }
 }
 
 // ---------------------------------------------------------------- displays (ADR-0008)
@@ -149,6 +157,151 @@ pub fn local_hour_minute(at: SystemTime) -> (u32, u32) {
     } else {
         (0, 0)
     }
+}
+
+// ---------------------------------------------------------------- global hotkeys
+
+/// A registered global shortcut fired (`pressed`) or was released.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HotkeyEvent {
+    pub id: u32,
+    pub pressed: bool,
+}
+
+pub mod hotkeys {
+    use super::*;
+    /// Install the event handler once; events arrive on `events` (main thread).
+    pub fn init(events: async_channel::Sender<HotkeyEvent>) {
+        imp::hotkeys::init(events)
+    }
+    /// Register (or re-register) shortcut `id`. Errors if another app owns the chord.
+    pub fn register(id: u32, chord: &Chord) -> Result<(), PlatformError> {
+        imp::hotkeys::register(id, chord)
+    }
+    pub fn unregister(id: u32) {
+        imp::hotkeys::unregister(id)
+    }
+}
+
+// ---------------------------------------------------------------- hold-fn
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FnKeyEvent {
+    Down,
+    Up,
+    /// Esc pressed while fn is held.
+    Cancel,
+    /// Another key pressed while fn is held (fn used as a modifier, e.g. fn+F5).
+    Chord,
+}
+
+/// Watches the fn/Globe key while alive. Needs Accessibility.
+pub struct FnKeyMonitor(#[allow(dead_code)] imp::fn_tap::FnTap);
+
+impl FnKeyMonitor {
+    pub fn start(events: async_channel::Sender<FnKeyEvent>) -> Result<Self, PlatformError> {
+        imp::fn_tap::FnTap::start(events).map(Self)
+    }
+}
+
+// ---------------------------------------------------------------- pasteboard + apps
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AppInfo {
+    pub pid: i32,
+    pub bundle_id: String,
+    pub name: String,
+}
+
+pub mod input {
+    use super::*;
+    pub use imp::input::{KESTREL_TYPE, TRANSIENT_TYPE};
+    pub fn pasteboard_change_count() -> isize {
+        imp::input::pasteboard_change_count()
+    }
+    /// Replace the clipboard with text; returns the new change count.
+    pub fn write_text(text: &str, transient: bool) -> isize {
+        imp::input::write_text(text, transient)
+    }
+    /// Synthesize ⌘V into the frontmost app (needs Accessibility).
+    pub fn post_paste() -> Result<(), PlatformError> {
+        imp::input::post_paste()
+    }
+    pub fn frontmost_app() -> Option<AppInfo> {
+        imp::input::frontmost_app()
+    }
+    pub fn activate_app(pid: i32) -> bool {
+        imp::input::activate_app(pid)
+    }
+    pub fn running_bundle_ids() -> Vec<String> {
+        imp::input::running_bundle_ids()
+    }
+    pub fn open_url(url: &str) -> bool {
+        imp::input::open_url(url)
+    }
+}
+
+// ---------------------------------------------------------------- permissions
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Permission {
+    Accessibility,
+    ScreenRecording,
+    Microphone,
+}
+
+impl Permission {
+    pub fn label(self) -> &'static str {
+        match self {
+            Permission::Accessibility => "Accessibility",
+            Permission::ScreenRecording => "Screen Recording",
+            Permission::Microphone => "Microphone",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PermissionState {
+    Granted,
+    Denied,
+    NotDetermined,
+}
+
+pub mod permissions {
+    use super::*;
+    pub fn check(p: Permission) -> PermissionState {
+        imp::permissions::check(p)
+    }
+    /// Show the system prompt (once) or register the app in the list.
+    pub fn request(p: Permission) {
+        imp::permissions::request(p)
+    }
+    pub fn open_settings(p: Permission) {
+        imp::permissions::open_settings(p)
+    }
+}
+
+// ---------------------------------------------------------------- overlay windows
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OverlayLevel {
+    /// Above the menu bar (notch HUD).
+    Hud,
+    /// Above everything (area selection).
+    Selection,
+    /// Floating above normal windows (pinned screenshots).
+    Floating,
+}
+
+/// Make a GPUI window borderless at an exact rect on `display_id` (top-left points),
+/// able to cover the menu bar and notch. `ns_view` comes from the raw window handle.
+pub fn configure_overlay(
+    ns_view: *mut std::ffi::c_void,
+    display_id: u32,
+    rect: (f32, f32, f32, f32),
+    level: OverlayLevel,
+) {
+    imp::overlay::configure(ns_view, display_id, rect, level)
 }
 
 #[cfg(all(test, target_os = "macos"))]
