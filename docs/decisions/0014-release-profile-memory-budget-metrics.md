@@ -1,6 +1,6 @@
 # 0014. Release profile, system allocator, phys_footprint budget, proc_pid_rusage metrics, `log`
 
-- **Status:** Accepted
+- **Status:** Accepted (allocator choice amended by 0030)
 - **Date:** 2026-12-19
 
 ## Context

@@ -1,6 +1,6 @@
 # 0020. OCR and QR via Apple Vision in a short-lived helper process; PII blur with `regex`
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-19
 
 ## Context

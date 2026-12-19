@@ -1,7 +1,10 @@
+#[cfg(feature = "capture")]
+pub mod capture;
 pub mod clipboard;
 mod displays;
 pub mod fn_tap;
 pub mod hotkeys;
+pub(crate) mod imageio;
 pub mod input;
 pub mod login;
 mod metrics;

@@ -2,6 +2,7 @@
 //! markers, privacy access state, TIFF→PNG via ImageIO, input-idle and screen-lock
 //! probes for the adaptive poll, random bytes, and the history key in the Keychain.
 
+use super::imageio::*;
 use crate::PlatformError;
 use crate::clipboard::{Access, ImageData, Payload, Snapshot};
 use core_foundation::base::{CFType, CFTypeRef, TCFType};
@@ -177,30 +178,9 @@ pub fn open_privacy_settings() {
 
 // ------------------------------------------------------------------ ImageIO
 
-#[link(name = "ImageIO", kind = "framework")]
-unsafe extern "C" {
-    fn CGImageSourceCreateWithData(data: CFDataRef, options: CFDictionaryRef) -> *mut c_void;
-    fn CGImageSourceCreateImageAtIndex(
-        src: *mut c_void,
-        index: usize,
-        options: CFDictionaryRef,
-    ) -> *mut c_void;
-    fn CGImageDestinationCreateWithData(
-        data: *mut c_void,
-        ty: CFStringRef,
-        count: usize,
-        options: CFDictionaryRef,
-    ) -> *mut c_void;
-    fn CGImageDestinationAddImage(dest: *mut c_void, image: *mut c_void, props: CFDictionaryRef);
-    fn CGImageDestinationFinalize(dest: *mut c_void) -> bool;
-}
-
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CFRelease(cf: *const c_void);
-    fn CFDataCreateMutable(alloc: *const c_void, capacity: isize) -> *mut c_void;
-    fn CFDataGetLength(data: *const c_void) -> isize;
-    fn CFDataGetBytePtr(data: *const c_void) -> *const u8;
 }
 
 /// Re-encode a TIFF (or any ImageIO-readable image) as PNG. Thread-safe.
@@ -210,7 +190,7 @@ pub fn to_png(image: &[u8]) -> Option<Vec<u8>> {
     // SAFETY: every CF object created here is released before returning; null checks
     // guard each step.
     unsafe {
-        let src = CGImageSourceCreateWithData(input.as_concrete_TypeRef(), std::ptr::null());
+        let src = CGImageSourceCreateWithData(input.as_concrete_TypeRef().cast(), std::ptr::null());
         if src.is_null() {
             return None;
         }

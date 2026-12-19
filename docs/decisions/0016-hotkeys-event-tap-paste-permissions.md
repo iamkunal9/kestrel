@@ -1,6 +1,6 @@
 # 0016. Carbon hotkeys, flagsChanged event tap for hold-fn, CGEventPost paste, one permissions module
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-19
 
 ## Context

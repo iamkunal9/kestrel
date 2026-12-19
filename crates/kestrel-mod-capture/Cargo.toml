@@ -1,5 +1,6 @@
 [package]
 name = "kestrel-mod-capture"
+description = "Screenshots, annotation, pinning and Vision OCR (Shottr replacement, ADR-0019, ADR-0020, ADR-0028)."
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -7,8 +8,17 @@ publish.workspace = true
 
 [dependencies]
 gpui.workspace = true
+kestrel-core.workspace = true
 kestrel-ui.workspace = true
 kestrel-module-api.workspace = true
+kestrel-platform = { workspace = true, features = ["capture"] }
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+async-channel.workspace = true
+# Both already in GPUI's dependency tree (ADR-0003): no binary-size cost.
+image = { version = "0.25", default-features = false }
+regex = "1"
 
 [lints]
 workspace = true

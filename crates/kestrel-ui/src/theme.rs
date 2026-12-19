@@ -173,3 +173,33 @@ impl Theme {
             .unwrap_or_else(|| Self::resolve(ThemeMode::System, cx.window_appearance()))
     }
 }
+
+// ---- capture: frozen-screen overlay and annotation tokens (Phase 3, ADR-0028)
+pub mod capture {
+    use super::{Palette, c};
+    use gpui::Hsla;
+
+    /// Annotation ink (DESIGN.md `accent-cobalt`). Identical in light and dark because it
+    /// is drawn onto the screenshot itself.
+    pub fn ink() -> Hsla {
+        c(0x2563EB)
+    }
+    /// Dim layer over the frozen screen outside the selection.
+    pub fn scrim() -> Hsla {
+        Palette::dark().surface_container_lowest.opacity(0.45)
+    }
+    /// Selection outline, crosshair and size label text over the frozen screen.
+    pub fn selection() -> Hsla {
+        Palette::dark().on_surface
+    }
+    /// Background of the W×H label next to the selection.
+    pub fn label_bg() -> Hsla {
+        Palette::dark().surface_container_lowest.opacity(0.85)
+    }
+    /// Arrow and box stroke width, in points (scaled by the image's pixel density).
+    pub const STROKE: f32 = 3.0;
+    /// Pixelate block size for redactions, in points.
+    pub const PIXELATE_BLOCK: f32 = 8.0;
+    /// Drags shorter than this (points) count as a click.
+    pub const MIN_DRAG: f32 = 4.0;
+}
