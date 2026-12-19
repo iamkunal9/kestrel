@@ -86,6 +86,15 @@ pub fn dispatch(event: HotkeyEvent, cx: &mut App) {
     if !event.pressed {
         return;
     }
+    if event.id >= kestrel_module_api::shell::TRANSIENT_HOTKEY_BASE {
+        let run = cx
+            .try_global::<kestrel_module_api::shell::TransientHotkeys>()
+            .and_then(|t| t.handlers.get(&event.id).cloned());
+        if let Some(run) = run {
+            run(cx);
+        }
+        return;
+    }
     let run = cx
         .try_global::<AppHotkeys>()
         .and_then(|h| h.list.get(event.id as usize))

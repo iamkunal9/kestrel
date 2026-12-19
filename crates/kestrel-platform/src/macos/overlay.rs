@@ -50,6 +50,8 @@ pub fn configure(
         };
         let _: () = msg_send![&*window, setLevel: lvl];
         let _: () = msg_send![&*window, setHasShadow: matches!(level, OverlayLevel::Floating)];
+        // The notch HUD is display-only: clicks fall through to the menu bar behind it.
+        let _: () = msg_send![&*window, setIgnoresMouseEvents: matches!(level, OverlayLevel::Hud)];
     }
     window.setCollectionBehavior(
         NSWindowCollectionBehavior::CanJoinAllSpaces

@@ -114,3 +114,38 @@ impl Global for HotkeyLabels {}
 pub fn hotkey_label(id: &str, cx: &App) -> Option<String> {
     cx.try_global::<HotkeyLabels>()?.0.get(id).cloned()
 }
+
+/// Short-lived global shortcuts (e.g. Esc while dictating). Ids live above the range the
+/// shell uses for registered module hotkeys.
+#[derive(Default)]
+pub struct TransientHotkeys {
+    next: u32,
+    pub handlers: std::collections::BTreeMap<u32, AppFn>,
+}
+impl Global for TransientHotkeys {}
+
+pub const TRANSIENT_HOTKEY_BASE: u32 = 10_000;
+
+/// Grab `chord` (e.g. "escape") globally until [`release_hotkey`]. Returns the id, or
+/// `None` if another app owns it.
+pub fn grab_hotkey(chord: &str, run: impl Fn(&mut App) + 'static, cx: &mut App) -> Option<u32> {
+    let chord = kestrel_platform::Chord::parse(chord)?;
+    let state = cx.default_global::<TransientHotkeys>();
+    state.next = state.next.wrapping_add(1) % 10_000;
+    let id = TRANSIENT_HOTKEY_BASE + state.next;
+    if let Err(err) = kestrel_platform::hotkeys::register(id, &chord) {
+        log::warn!("transient hotkey {}: {err}", chord.label());
+        return None;
+    }
+    cx.default_global::<TransientHotkeys>()
+        .handlers
+        .insert(id, Rc::new(run));
+    Some(id)
+}
+
+pub fn release_hotkey(id: u32, cx: &mut App) {
+    kestrel_platform::hotkeys::unregister(id);
+    if cx.has_global::<TransientHotkeys>() {
+        cx.global_mut::<TransientHotkeys>().handlers.remove(&id);
+    }
+}

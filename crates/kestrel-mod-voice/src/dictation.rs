@@ -119,7 +119,6 @@ enum Phase {
         engine: EngineKind,
     },
     Transcribing {
-        elapsed: Duration,
         _task: Option<Task<()>>,
     },
 }
@@ -146,6 +145,8 @@ pub struct Voice {
     fn_task: Option<Task<()>>,
     hud: Option<AnyWindowHandle>,
     hud_gen: u64,
+    /// Global Esc grabbed while the live HUD is up (the HUD has no cancel button).
+    esc_grab: Option<u32>,
     notice_task: Option<Task<()>>,
     history: VecDeque<Dictation>,
     next_key: u64,
@@ -337,7 +338,7 @@ pub fn stop(cx: &mut App) {
     let v = voice(cx);
     let Phase::Listening {
         trigger,
-        started,
+        started: _,
         input,
         recorder,
         session,
@@ -349,7 +350,6 @@ pub fn stop(cx: &mut App) {
     drop(input); // mic off now
     let pcm = recorder.take_pcm();
     let epoch = v.epoch;
-    let elapsed = started.elapsed();
     let task = cx.spawn(async move |cx| {
         let session = match session {
             Some(t) => t.await,
@@ -360,10 +360,7 @@ pub fn stop(cx: &mut App) {
             .await;
         cx.update(|cx| finished(epoch, trigger, engine, result, cx));
     });
-    voice(cx).phase = Phase::Transcribing {
-        elapsed,
-        _task: Some(task),
-    };
+    voice(cx).phase = Phase::Transcribing { _task: Some(task) };
     cx.refresh_windows();
 }
 
@@ -493,7 +490,6 @@ pub enum HudPhase {
 
 pub struct HudSnapshot {
     pub phase: HudPhase,
-    pub elapsed: Duration,
     pub levels: [f32; BARS],
     /// First audio buffer arrived (the mic takes ~0.2–0.4 s to start).
     pub live: bool,
@@ -502,7 +498,6 @@ pub struct HudSnapshot {
 pub fn hud_snapshot(cx: &App) -> HudSnapshot {
     let idle = HudSnapshot {
         phase: HudPhase::Idle,
-        elapsed: Duration::ZERO,
         levels: [0.0; BARS],
         live: false,
     };
@@ -525,12 +520,11 @@ pub fn hud_snapshot(cx: &App) -> HudSnapshot {
             }
             HudSnapshot {
                 phase: HudPhase::Listening,
-                elapsed,
                 levels,
                 live,
             }
         }
-        Phase::Transcribing { elapsed, .. } => {
+        Phase::Transcribing { .. } => {
             // A slow travelling wave while waiting for the engine.
             let t = SystemTime::now()
                 .duration_since(SystemTime::UNIX_EPOCH)
@@ -542,7 +536,6 @@ pub fn hud_snapshot(cx: &App) -> HudSnapshot {
             }
             HudSnapshot {
                 phase: HudPhase::Transcribing,
-                elapsed: *elapsed,
                 levels,
                 live: false,
             }
@@ -552,6 +545,10 @@ pub fn hud_snapshot(cx: &App) -> HudSnapshot {
 
 fn open_hud(notice: Option<SharedString>, cx: &mut App) {
     close_hud(cx);
+    if notice.is_none() {
+        let grab = shell::grab_hotkey("escape", cancel, cx);
+        voice(cx).esc_grab = grab;
+    }
     let gen_now = voice(cx).hud_gen;
     let Some(opening) = hud::open(notice, cx) else {
         return;
@@ -573,6 +570,9 @@ fn open_hud(notice: Option<SharedString>, cx: &mut App) {
 }
 
 fn close_hud(cx: &mut App) {
+    if let Some(id) = voice(cx).esc_grab.take() {
+        shell::release_hotkey(id, cx);
+    }
     let v = voice(cx);
     v.hud_gen += 1;
     v.notice_task = None;
@@ -744,10 +744,7 @@ pub fn dev_hook(cx: &mut App) {
         voice(cx).demo_levels = true;
         if rest == ":transcribing" {
             let v = voice(cx);
-            v.phase = Phase::Transcribing {
-                elapsed: Duration::from_secs(4),
-                _task: None,
-            };
+            v.phase = Phase::Transcribing { _task: None };
         }
     }
 }

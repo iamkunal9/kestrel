@@ -39,6 +39,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0037](0037-launch-at-login-smappservice.md) | Launch at login via `objc2-service-management` (`SMAppService.mainAppService`) | Accepted | 2026-12-19 |
 | [0038](0038-keep-awake-trigger-sources.md) | Keep Awake triggers: crossing-only battery guard, NSWorkspace + armed-only process scan, stat-poll download watch | Accepted | 2026-12-19 |
 | [0039](0039-first-run-onboarding.md) | First-run welcome window and the `onboarded` settings flag | Accepted | 2026-12-19 |
+| [0040](0040-notch-hud-hardware-silhouette.md) | Notch HUD drawn as the camera housing "growing", no Esc keycap | Accepted | 2026-12-19 |
 
 ## Known decisions without an ADR yet
 - Closed-lid keep-awake (needs a privileged helper: `SMAppService.daemon` or sudoers rule for `pmset -a disablesleep`, plus a crash-safe watchdog) — out of v1 per ADR-0017.
