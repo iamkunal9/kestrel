@@ -221,7 +221,6 @@ enum Phase {
 /// The clip of the last failed transcription, kept for Retry (ADR-0042).
 struct RetryClip {
     pcm: Vec<f32>,
-    config: EngineConfig,
     trigger: Trigger,
     _expiry: Task<()>,
 }
@@ -272,7 +271,7 @@ pub struct Voice {
     /// opens and after downloads or deletes, so rendering never stats (ADR-0050).
     disk: Vec<(&'static str, ModelDisk)>,
     disk_refresh: Option<Task<()>>,
-    has_key: Option<bool>,
+    has_key: Option<KeyState>,
     /// Last engine error, shown in the settings pane.
     pub last_error: Option<String>,
     demo_levels: bool,
@@ -314,6 +313,8 @@ pub fn suspend(cx: &mut App) {
 /// permission refresh lands; never from `render` (perf review 2026-12-19, ADR-0050).
 pub fn ensure_fn_monitor(cx: &mut App) {
     let want = cx.try_global::<Voice>().is_some_and(|v| v.active) && voice_settings(cx).hold_fn;
+    // Cached states: a live TCC check costs ~10 ms of IPC on the main thread.
+    let grants = tap_grants(cx);
     let v = voice(cx);
     if !want {
         v.monitor = None;
@@ -321,14 +322,22 @@ pub fn ensure_fn_monitor(cx: &mut App) {
         v.tap_starting = false;
         return;
     }
+    // A running tap whose grant was revoked, or an active fallback now that listen-only
+    // access exists, is stopped and started again with what is granted now (ADR-0058).
+    if let Some(m) = &v.monitor {
+        if monitor_fits(m.listen_only(), grants) {
+            return;
+        }
+        log::info!("voice: fn monitor grants changed; restarting it");
+        v.monitor = None;
+        v.fn_task = None;
+    }
     // A tap that failed stays failed until a permission change or a settings toggle
     // clears the latch, so a refused tap is not retried in a loop.
     if v.monitor.is_some() || v.tap_starting || v.tap_failed.is_some() {
         return;
     }
     v.tap_starting = true;
-    // Cached states: a live TCC check costs ~10 ms of IPC on the main thread.
-    let grants = tap_grants(cx);
     if grants == (false, false) {
         voice(cx).tap_starting = false;
         return;
@@ -370,9 +379,31 @@ pub fn ensure_fn_monitor(cx: &mut App) {
             while let Ok(event) = rx.recv().await {
                 cx.update(|cx| on_fn(event, cx));
             }
+            // The channel closed while this task is still the current one: the tap shut
+            // itself down (permission revoked). Drop the dead monitor and wait for a
+            // permission change before starting another (ADR-0058).
+            cx.update(|cx| {
+                let grants = tap_grants(cx);
+                let v = voice(cx);
+                if v.monitor.take().is_some() {
+                    log::warn!("voice: hold-fn monitor stopped (permission revoked?)");
+                    v.tap_failed = Some(grants);
+                }
+            });
         }
     });
     voice(cx).fn_task = Some(task);
+}
+
+/// Whether a running tap still matches the (Input Monitoring, Accessibility) grants: a
+/// listen-only tap needs Input Monitoring; the active fallback needs Accessibility and is
+/// replaced by a listen-only tap as soon as Input Monitoring is granted.
+fn monitor_fits(listen_only: bool, (input_monitoring, accessibility): (bool, bool)) -> bool {
+    if listen_only {
+        input_monitoring
+    } else {
+        accessibility && !input_monitoring
+    }
 }
 
 /// Cached (Input Monitoring, Accessibility) grants: either one lets the tap run.
@@ -452,17 +483,35 @@ pub fn refresh_speech(cx: &mut App) {
     .detach();
 }
 
-/// Whether a cloud API key is in the Keychain; `None` until checked.
-pub fn has_key(cx: &App) -> Option<bool> {
+/// The Keychain's cloud API key as seen from the configured base URL (ADR-0059).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeyState {
+    Missing,
+    /// A key bound to the configured provider's origin.
+    Ready,
+    /// A key saved for another origin (or unbound, from an older build).
+    OtherProvider,
+}
+
+/// State of the cloud API key; `None` until checked.
+pub fn has_key(cx: &App) -> Option<KeyState> {
     cx.try_global::<Voice>().and_then(|v| v.has_key)
 }
 
-/// Re-read the Keychain off the main thread (it may block on a system prompt).
+/// Re-read the Keychain off the main thread (it may block on a system prompt). Call again
+/// after the base URL changes.
 pub fn refresh_key(cx: &mut App) {
+    let origin = crate::cloud::origin(&voice_settings(cx).cloud_base_url).ok();
     cx.spawn(async move |cx| {
         let has = cx
-            .background_spawn(async {
-                pvoice::secret_get(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT).is_some()
+            .background_spawn(async move {
+                use crate::cloud::StoredKey;
+                let stored = pvoice::secret_get(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT);
+                match crate::cloud::stored_key(stored.as_deref(), origin.as_deref().unwrap_or("")) {
+                    StoredKey::Missing => KeyState::Missing,
+                    StoredKey::Ready(_) if origin.is_some() => KeyState::Ready,
+                    _ => KeyState::OtherProvider,
+                }
             })
             .await;
         cx.update(|cx| {
@@ -754,20 +803,17 @@ fn transcribe(pcm: Vec<f32>, session: EngineResult<Box<dyn Session>>) -> Transcr
     (pcm, result.map(|t| Some(clean(&t))))
 }
 
-/// Run the last failed clip through a new session of the same engine.
+/// Run the last failed clip through a new session of the engine configured *now*: after
+/// the user switched provider, engine or key, Retry never reuses the failed attempt's
+/// endpoint, and the cloud key is checked against the current origin (ADR-0059).
 pub fn retry(cx: &mut App) {
     if !matches!(voice(cx).phase, Phase::Idle) {
         return;
     }
-    let Some(RetryClip {
-        pcm,
-        config,
-        trigger,
-        ..
-    }) = voice(cx).retry.take()
-    else {
+    let Some(RetryClip { pcm, trigger, .. }) = voice(cx).retry.take() else {
         return;
     };
+    let config = EngineConfig::from_settings(&voice_settings(cx));
     let v = voice(cx);
     v.epoch += 1;
     let epoch = v.epoch;
@@ -815,14 +861,14 @@ fn finished(
         Err(e) => {
             log::warn!("voice: {e}");
             voice(cx).last_error = Some(e.clone());
-            keep_for_retry(pcm, config, trigger, cx);
+            keep_for_retry(pcm, trigger, cx);
             notice_with(&e, true, cx);
         }
     }
     cx.refresh_windows();
 }
 
-fn keep_for_retry(pcm: Vec<f32>, config: EngineConfig, trigger: Trigger, cx: &mut App) {
+fn keep_for_retry(pcm: Vec<f32>, trigger: Trigger, cx: &mut App) {
     let expiry = cx.spawn(async move |cx| {
         cx.background_executor().timer(RETRY_FOR).await;
         cx.update(|cx| {
@@ -832,7 +878,6 @@ fn keep_for_retry(pcm: Vec<f32>, config: EngineConfig, trigger: Trigger, cx: &mu
     });
     voice(cx).retry = Some(RetryClip {
         pcm,
-        config,
         trigger,
         _expiry: expiry,
     });
@@ -841,7 +886,10 @@ fn keep_for_retry(pcm: Vec<f32>, config: EngineConfig, trigger: Trigger, cx: &mu
 /// Paste at the cursor, or leave it on the clipboard when we may not post keystrokes.
 fn insert(text: String, cx: &mut App) {
     if permissions::check(Permission::Accessibility) != PermissionState::Granted {
-        kestrel_platform::input::write_text(&text, false);
+        // Marked like the paste path: an automatic copy of a transcript must not become
+        // durable clipboard history (ours or another manager's). Copy Last stays a plain
+        // copy: the user asked for it explicitly.
+        kestrel_platform::input::write_text(&text, true);
         return notice("Copied. Allow Accessibility to paste at the cursor", cx);
     }
     let mode = if voice_settings(cx).restore_clipboard {
@@ -1169,7 +1217,8 @@ fn ensure_download_ticker(cx: &mut App) {
 
 // ------------------------------------------------------------------ dev hooks
 
-/// `KESTREL_OPEN=voice-hud[:transcribing]` shows the HUD with synthetic levels;
+/// `KESTREL_OPEN=voice-hud[:transcribing|:quiet]` shows the HUD with synthetic (or flat)
+/// levels;
 /// `KESTREL_OPEN=voice-file:/path.wav` runs a 16-bit PCM WAV through the real pipeline
 /// (resampler → gate → engine) and logs transcript and latency without pasting.
 pub fn dev_hook(cx: &mut App) {
@@ -1195,7 +1244,8 @@ pub fn dev_hook(cx: &mut App) {
         .detach();
     } else if let Some(rest) = what.strip_prefix("voice-hud") {
         start(Trigger::Dev, cx);
-        voice(cx).demo_levels = true;
+        // `:quiet` keeps the bars flat, like silence (HUD idle-cost measurements).
+        voice(cx).demo_levels = rest != ":quiet";
         if rest == ":transcribing" {
             voice(cx).phase = Phase::Transcribing { _task: None };
         }
@@ -1238,6 +1288,27 @@ fn read_wav(b: &[u8]) -> Option<(Vec<f32>, AudioFormat)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn running_tap_is_replaced_when_its_grant_changes() {
+        // Listen-only tap: fine while Input Monitoring holds, whatever Accessibility does.
+        assert!(monitor_fits(true, (true, false)));
+        assert!(monitor_fits(true, (true, true)));
+        assert!(
+            !monitor_fits(true, (false, true)),
+            "Input Monitoring revoked"
+        );
+        // Active fallback: needs Accessibility; upgraded once Input Monitoring arrives.
+        assert!(monitor_fits(false, (false, true)));
+        assert!(
+            !monitor_fits(false, (false, false)),
+            "Accessibility revoked"
+        );
+        assert!(
+            !monitor_fits(false, (true, true)),
+            "listen-only now possible"
+        );
+    }
 
     #[test]
     fn recorder_resamples_and_meters() {

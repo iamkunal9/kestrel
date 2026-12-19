@@ -13,26 +13,34 @@
 //! same content sits in a black capsule under the menu bar. A camera "pill" (gap narrower
 //! than 3× its height) gets a full capsule around it.
 //!
-//! Window lifetime = dictation. While listening or transcribing it redraws from the
-//! display link at ≤ 30 fps (skipping frames); notices never redraw (ADR-0050).
+//! Window lifetime = dictation. The 180 ms entry animation runs from the display link;
+//! after that a ~30 Hz timer redraws only when the bars would change, so the display link
+//! is idle between frames (ADR-0058). Notices never redraw (ADR-0050).
 
 use crate::dictation::{self, HudPhase, HudSnapshot};
 use gpui::{
     App, AppContext, Bounds, Context, DisplayId, Hsla, InteractiveElement, IntoElement,
     ParentElement, PathBuilder, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
-    Task, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
-    canvas, div, point, px, size,
+    Task, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div,
+    point, px, size,
 };
 use kestrel_platform::{DisplayGeometry, OverlayLevel};
 use kestrel_ui::components::icon;
 use kestrel_ui::theme::{motion, space};
 use kestrel_ui::{Palette, Typography};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 pub const BARS: usize = 4;
-/// Minimum time between live redraws: ~30 fps on 60 and 120 Hz displays (a frame that
-/// arrives a little early still draws, so 60 Hz lands on every second vsync).
-const FRAME: Duration = Duration::from_millis(30);
+/// Live redraw tick after the entry animation while listening: the level meter's own
+/// rate (20 Hz), so no new level is missed and no tick finds nothing new. A timer rather
+/// than `on_next_frame`: a pending next-frame callback keeps the display link running at
+/// 120 Hz, ~125 wakeups/s even while the bars stand still (ADR-0058).
+const FRAME: Duration = Duration::from_millis(50);
+/// Tick while transcribing: the slow waiting wave needs no more than ~12 fps.
+const FRAME_WAITING: Duration = Duration::from_millis(80);
 
 /// Geometry of the HUD, all derived from the notch (or menu-bar) height `h`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -167,9 +175,18 @@ pub fn target_display() -> Option<DisplayGeometry> {
 }
 
 /// The HUD always sits on hardware black, so it uses the dark palette regardless of theme.
-fn ink() -> Palette {
-    Palette::dark()
+/// The HUD's palette, built once (it converts ~20 colours per call).
+fn ink() -> &'static Palette {
+    static INK: OnceLock<Palette> = OnceLock::new();
+    INK.get_or_init(Palette::dark)
 }
+
+/// Silhouette inputs, as bits so the cache key is exact.
+type PathKey = [u32; 4];
+
+/// The last silhouette built, reused while its geometry is unchanged (every frame after
+/// the entry animation).
+type PathCache = Rc<RefCell<Option<(PathKey, gpui::Path)>>>;
 
 fn hardware_black() -> Hsla {
     gpui::black()
@@ -180,13 +197,11 @@ pub struct Hud {
     notice: Option<SharedString>,
     retry: bool,
     opened: Instant,
-    /// When the live HUD last rendered (frame skipping).
-    drawn: Instant,
-    /// What the last frame showed; a frame that would look the same is skipped.
+    /// What the last frame showed; a tick that would look the same is skipped.
     shown: Option<Look>,
-    /// A `next_frame` callback is pending: extra renders (e.g. `refresh_windows`) must
-    /// not start a second chain.
-    waiting: bool,
+    /// Redraws the live HUD at `FRAME` once the entry animation is done.
+    ticker: Option<Task<()>>,
+    path: PathCache,
 }
 
 /// What a live frame looks like: phase, mic state and bar heights in whole points.
@@ -218,9 +233,9 @@ impl Hud {
             notice,
             retry,
             opened: Instant::now(),
-            drawn: Instant::now(),
             shown: None,
-            waiting: false,
+            ticker: None,
+            path: PathCache::default(),
         }
     }
 
@@ -356,14 +371,12 @@ impl Render for Hud {
 
         let grow = self.grow();
         let snap = dictation::hud_snapshot(cx);
-        self.drawn = Instant::now();
         self.shown = Some(Look::of(&snap, &l));
         if grow < 1.0 {
             // The entry animation runs at the display's full rate.
             window.request_animation_frame();
-        } else if snap.phase != HudPhase::Idle && !self.waiting {
-            self.waiting = true;
-            next_frame(cx.entity().downgrade(), window);
+        } else if snap.phase != HudPhase::Idle && self.ticker.is_none() {
+            self.ticker = Some(ticker(cx));
         }
         let live = snap.phase == HudPhase::Listening && snap.live;
         let bar_color = if live { ink.tertiary } else { ink.outline };
@@ -413,12 +426,23 @@ impl Render for Hud {
             _ => (0.0, w - l.wing),
         };
 
+        let cache = self.path.clone();
         let background = match f.shape {
             HudShape::Notch { .. } => canvas(
                 |_, _, _| {},
                 move |bounds, _, window, _| {
-                    if let Some(path) = silhouette(bounds.origin, left, right, &l) {
-                        window.paint_path(path, hardware_black());
+                    let key = [
+                        bounds.origin.x.as_f32().to_bits(),
+                        bounds.origin.y.as_f32().to_bits(),
+                        left.to_bits(),
+                        right.to_bits(),
+                    ];
+                    let mut cache = cache.borrow_mut();
+                    if cache.as_ref().is_none_or(|(k, _)| *k != key) {
+                        *cache = silhouette(bounds.origin, left, right, &l).map(|p| (key, p));
+                    }
+                    if let Some((_, path)) = cache.as_ref() {
+                        window.paint_path(path.clone(), hardware_black());
                     }
                 },
             )
@@ -453,27 +477,36 @@ impl Render for Hud {
     }
 }
 
-/// Redraw on a later display-link frame, skipping frames until `FRAME` has passed and
-/// the HUD would look different (levels arrive at 20 Hz; quiet input barely moves the
-/// bars). No timer: the display link only runs while a frame is pending and stops with
-/// the HUD.
-fn next_frame(hud: WeakEntity<Hud>, window: &Window) {
-    window.on_next_frame(move |window, cx| {
-        let snap = dictation::hud_snapshot(cx);
-        let Ok(due) = hud.read_with(cx, |h, _| {
-            h.drawn.elapsed() >= FRAME && h.shown != Some(Look::of(&snap, &h.frame.layout))
-        }) else {
-            return;
-        };
-        if due {
-            let _ = hud.update(cx, |h, cx| {
-                h.waiting = false;
-                cx.notify();
+/// Every tick, redraw only if the HUD would look different (quiet input barely moves
+/// the bars, so most ticks draw nothing). Ends with the window or when dictation goes
+/// idle; between ticks nothing keeps the display link awake.
+fn ticker(cx: &mut Context<Hud>) -> Task<()> {
+    cx.spawn(async move |hud, cx| {
+        let mut tick = FRAME;
+        loop {
+            cx.background_executor().timer(tick).await;
+            let next = hud.update(cx, |h, cx| {
+                let snap = dictation::hud_snapshot(cx);
+                if h.shown != Some(Look::of(&snap, &h.frame.layout)) {
+                    cx.notify();
+                }
+                tick_for(snap.phase)
             });
-        } else {
-            next_frame(hud, window);
+            match next {
+                Ok(Some(t)) => tick = t,
+                _ => break,
+            }
         }
-    });
+    })
+}
+
+/// Redraw tick for a phase; `None` stops the ticker.
+fn tick_for(phase: HudPhase) -> Option<Duration> {
+    match phase {
+        HudPhase::Listening => Some(FRAME),
+        HudPhase::Transcribing => Some(FRAME_WAITING),
+        HudPhase::Idle => None,
+    }
 }
 
 /// `when` without importing FluentBuilder into every call site above.
@@ -549,6 +582,20 @@ mod tests {
         assert_eq!(cap.rect.3, CAPSULE_H);
         let wide = capsule(&display(None), Some(5000.0));
         assert_eq!((wide.rect.0, wide.rect.2), (0.0, 1512.0));
+    }
+
+    #[test]
+    fn ticker_paces_by_phase_and_stops_when_idle() {
+        assert_eq!(tick_for(HudPhase::Listening), Some(FRAME));
+        assert_eq!(tick_for(HudPhase::Transcribing), Some(FRAME_WAITING));
+        assert_eq!(tick_for(HudPhase::Idle), None);
+        // Never faster than the meter's 20 Hz: a faster tick only adds wakeups.
+        assert!(FRAME >= Duration::from_millis(50));
+    }
+
+    #[test]
+    fn palette_is_built_once() {
+        assert!(std::ptr::eq(ink(), ink()));
     }
 
     #[test]

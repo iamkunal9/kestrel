@@ -22,17 +22,19 @@ pub fn send(
 ) -> Result<HttpResponse, PlatformError> {
     let fail = |m: String| PlatformError(format!("http: {m}"));
     let url = NSURL::URLWithString(&NSString::from_str(&req.url))
-        .ok_or_else(|| fail(format!("bad URL {}", req.url)))?;
-    let (Some(req_cls), Some(session_cls)) = (
+        // The URL is not echoed: errors reach the log (ADR-0059).
+        .ok_or_else(|| fail("invalid URL".into()))?;
+    let (Some(req_cls), Some(session_cls), Some(config_cls)) = (
         AnyClass::get(c"NSMutableURLRequest"),
         AnyClass::get(c"NSURLSession"),
+        AnyClass::get(c"NSURLSessionConfiguration"),
     ) else {
         return Err(fail("NSURLSession unavailable".into()));
     };
     let (tx, rx) = mpsc::channel::<Outcome>();
     // SAFETY: documented Foundation API on freshly created objects; the completion block
     // only copies data out and sends it through a channel.
-    let task: Retained<AnyObject> = unsafe {
+    let (session, task): (Retained<AnyObject>, Retained<AnyObject>) = unsafe {
         let r: Retained<AnyObject> = msg_send![req_cls, requestWithURL: &*url];
         let _: () = msg_send![&*r, setHTTPMethod: &*NSString::from_str(req.method)];
         let _: () = msg_send![&*r, setTimeoutInterval: req.timeout.as_secs_f64()];
@@ -43,7 +45,11 @@ pub fn send(
         if !req.body.is_empty() {
             let _: () = msg_send![&*r, setHTTPBody: &*NSData::with_bytes(&req.body)];
         }
-        let session: Retained<AnyObject> = msg_send![session_cls, sharedSession];
+        // Ephemeral, not the shared session: no cookies, URL cache or credential storage
+        // persist the request (an API key, recorded audio) to disk (ADR-0059).
+        let config: Retained<AnyObject> = msg_send![config_cls, ephemeralSessionConfiguration];
+        let session: Retained<AnyObject> =
+            msg_send![session_cls, sessionWithConfiguration: &*config];
         let block = RcBlock::new(
             move |data: *mut NSData, resp: *mut AnyObject, error: *mut NSError| {
                 let outcome = if let Some(e) = error.as_ref() {
@@ -61,8 +67,13 @@ pub fn send(
                 let _ = tx.send(outcome);
             },
         );
-        msg_send![&*session, dataTaskWithRequest: &*r, completionHandler: &*block]
+        let task: Retained<AnyObject> =
+            msg_send![&*session, dataTaskWithRequest: &*r, completionHandler: &*block];
+        (session, task)
     };
+    // The session retains its delegate queue and tasks until invalidated; let the running
+    // task finish (or be cancelled below), then free it.
+    let _invalidate = Invalidate(session);
     // SAFETY: resume/cancel/countOfBytesReceived are plain NSURLSessionTask methods.
     unsafe {
         let _: () = msg_send![&*task, resume];
@@ -89,6 +100,18 @@ pub fn send(
             return Err(fail(
                 if cancelled { "cancelled" } else { "timed out" }.into(),
             ));
+        }
+    }
+}
+
+/// Invalidates a per-request session when dropped (after the task was cancelled or ended).
+struct Invalidate(Retained<AnyObject>);
+
+impl Drop for Invalidate {
+    fn drop(&mut self) {
+        // SAFETY: finishTasksAndInvalidate is allowed on any live session, once or more.
+        unsafe {
+            let _: () = msg_send![&*self.0, finishTasksAndInvalidate];
         }
     }
 }
@@ -165,7 +188,8 @@ pub fn stream(
 ) -> Result<u16, PlatformError> {
     let fail = |m: String| PlatformError(format!("http: {m}"));
     let url = NSURL::URLWithString(&NSString::from_str(&req.url))
-        .ok_or_else(|| fail(format!("bad URL {}", req.url)))?;
+        // The URL is not echoed: errors reach the log (ADR-0059).
+        .ok_or_else(|| fail("invalid URL".into()))?;
     let (Some(req_cls), Some(session_cls), Some(config_cls)) = (
         AnyClass::get(c"NSMutableURLRequest"),
         AnyClass::get(c"NSURLSession"),

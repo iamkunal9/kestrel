@@ -5,6 +5,10 @@
 //! Monitoring is granted; with only Accessibility it falls back to an active tap that
 //! passes every event through unchanged. While fn is held, Esc is reported as a cancel.
 //! The callback only updates a tiny state machine and `try_send`s.
+//!
+//! If the system disables the tap and the grant it runs on is gone (permission revoked),
+//! the tap is invalidated instead of re-enabled: the thread exits and the event channel
+//! closes, which tells the owner to drop the monitor (ADR-0058).
 
 use crate::{FnKeyEvent, PlatformError};
 use std::ffi::c_void;
@@ -121,6 +125,30 @@ struct Ctx {
     tx: async_channel::Sender<FnKeyEvent>,
     state: FnState,
     port: *mut c_void,
+    listen_only: bool,
+}
+
+/// After the system disabled the tap: re-enable it only while the grant it was created
+/// with still holds. An active tap (Accessibility) must never be put back into the event
+/// path once Accessibility is revoked; a listen-only tap needs Input Monitoring.
+pub(crate) fn may_reenable(listen_only: bool, listen_granted: bool, ax_granted: bool) -> bool {
+    if listen_only {
+        listen_granted
+    } else {
+        ax_granted
+    }
+}
+
+/// Live check of the grant the tap runs on (one TCC query; only on a disable event).
+fn still_trusted(listen_only: bool) -> bool {
+    // SAFETY: argument-free TCC queries.
+    unsafe {
+        if listen_only {
+            may_reenable(true, CGPreflightListenEventAccess(), false)
+        } else {
+            may_reenable(false, false, AXIsProcessTrusted())
+        }
+    }
 }
 
 unsafe extern "C" fn callback(
@@ -134,8 +162,18 @@ unsafe extern "C" fn callback(
     let ctx = unsafe { &mut *(user as *mut Ctx) };
     let out = match ty {
         TAP_DISABLED_BY_TIMEOUT | TAP_DISABLED_BY_USER => {
-            // SAFETY: the port is live while the run loop runs.
-            unsafe { CGEventTapEnable(ctx.port, true) };
+            if still_trusted(ctx.listen_only) {
+                // SAFETY: the port is live while the run loop runs.
+                unsafe { CGEventTapEnable(ctx.port, true) };
+            } else {
+                // Permission revoked: take the tap out of the event path for good.
+                // Invalidating removes the run loop's only source, so `run` returns
+                // RUN_FINISHED, tears down and drops the sender (the owner sees the
+                // channel close).
+                // SAFETY: the port is live while the run loop runs (the owner and the
+                // thread each hold a reference); invalidation is idempotent.
+                unsafe { CFMachPortInvalidate(ctx.port) };
+            }
             ctx.state.resync(fn_held())
         }
         // SAFETY: `event` is a valid CGEventRef for these event types.
@@ -154,7 +192,9 @@ unsafe extern "C" fn callback(
 }
 
 /// Raw CF handles handed back to the owner thread (pointers are only used for
-/// thread-safe CF calls there).
+/// thread-safe CF calls there). Both carry a +1 reference owned by `FnTap`, released in
+/// its `Drop` after the thread has been joined, so they outlive the tap thread even when
+/// it exits on its own (port invalidated by a revoked permission).
 struct Handles {
     port: usize,
     run_loop: usize,
@@ -221,6 +261,7 @@ fn run(
         tx,
         state: FnState::default(),
         port: std::ptr::null_mut(),
+        listen_only: options == OPTION_LISTEN_ONLY,
     }));
     let mask = (1u64 << FLAGS_CHANGED) | (1u64 << KEY_DOWN);
     // SAFETY: ctx stays valid until freed below, after the tap is invalidated and the run
@@ -243,16 +284,30 @@ fn run(
         )));
         return;
     }
-    // SAFETY: valid port and this thread's run loop; the run loop is retained for the owner
-    // (released in Drop).
-    let (source, rl) = unsafe {
+    // SAFETY: valid port from CGEventTapCreate (+1, owned by this thread).
+    let source = unsafe { CFMachPortCreateRunLoopSource(std::ptr::null(), port, 0) };
+    if source.is_null() {
+        // SAFETY: the tap was never added to a run loop; drop our only reference, then the
+        // context no callback can reach any more.
+        unsafe {
+            CFMachPortInvalidate(port);
+            CFRelease(port);
+            drop(Box::from_raw(ctx));
+        }
+        let _ = ready.send(Err(PlatformError("fn key tap: no run loop source".into())));
+        return;
+    }
+    // SAFETY: valid port, source and this thread's run loop. The port and the run loop are
+    // each retained once more for the owner (released in `FnTap::drop` after the join), so
+    // the owner's `CFMachPortInvalidate` never touches a freed port.
+    let rl = unsafe {
         (*ctx).port = port;
-        let src = CFMachPortCreateRunLoopSource(std::ptr::null(), port, 0);
         let rl = CFRunLoopGetCurrent();
         CFRetain(rl);
-        CFRunLoopAddSource(rl, src, kCFRunLoopDefaultMode);
+        CFRetain(port);
+        CFRunLoopAddSource(rl, source, kCFRunLoopDefaultMode);
         CGEventTapEnable(port, true);
-        (src, rl)
+        rl
     };
     let _ = ready.send(Ok(Handles {
         port: port as usize,
@@ -267,6 +322,7 @@ fn run(
         }
     }
     // SAFETY: tear down on the owning thread in reverse order; invalidate is idempotent.
+    // These releases drop only this thread's references; the owner keeps its own.
     unsafe {
         CGEventTapEnable(port, false);
         CFRunLoopRemoveSource(rl, source, kCFRunLoopDefaultMode);
@@ -280,9 +336,10 @@ fn run(
 impl Drop for FnTap {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
-        // SAFETY: CFMachPortInvalidate / CFRunLoopStop / CFRunLoopWakeUp are thread-safe.
-        // Invalidating removes the only source, so the run loop also exits if it had not
-        // started running yet.
+        // SAFETY: CFMachPortInvalidate / CFRunLoopStop / CFRunLoopWakeUp are thread-safe,
+        // and both objects are kept alive by the owner's reference taken in `run`, even if
+        // the thread has already exited and released its own. Invalidating removes the
+        // only source, so the run loop also exits if it had not started running yet.
         unsafe {
             CFMachPortInvalidate(self.port as *mut c_void);
             CFRunLoopStop(self.run_loop as *mut c_void);
@@ -291,8 +348,11 @@ impl Drop for FnTap {
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }
-        // SAFETY: retained in `run`; the thread no longer uses it.
-        unsafe { CFRelease(self.run_loop as *const c_void) };
+        // SAFETY: the owner's references, retained in `run`; the thread no longer runs.
+        unsafe {
+            CFRelease(self.port as *const c_void);
+            CFRelease(self.run_loop as *const c_void);
+        }
     }
 }
 
@@ -340,6 +400,40 @@ mod tests {
         if let Ok(tap) = FnTap::start(tx) {
             drop(tap);
         }
+    }
+
+    /// Regression for the owner/thread port lifetime (ADR-0058): start and drop many times,
+    /// with drops racing the thread's own teardown at different points. Without a grant
+    /// (CI, a fresh terminal) only the refusal path runs, which is still checked to return
+    /// promptly; with Input Monitoring or Accessibility granted to the test runner this
+    /// exercises `Drop` invalidating the port concurrently with `run` releasing its
+    /// reference, which used to touch a freed CFMachPort.
+    #[test]
+    fn repeated_start_and_drop_is_sound() {
+        for i in 0..40 {
+            let (tx, rx) = async_channel::unbounded();
+            match FnTap::start(tx) {
+                Ok(tap) => {
+                    if i % 2 == 0 {
+                        std::thread::yield_now();
+                    }
+                    drop(tap);
+                    assert!(rx.is_closed(), "the tap thread dropped its sender");
+                }
+                Err(_) => return, // no grant: nothing more to exercise
+            }
+        }
+    }
+
+    #[test]
+    fn reenables_only_with_the_grant_the_tap_runs_on() {
+        // Listen-only tap: needs Input Monitoring; Accessibility does not count.
+        assert!(may_reenable(true, true, false));
+        assert!(!may_reenable(true, false, true));
+        // Active fallback: needs Accessibility, even if Input Monitoring appeared.
+        assert!(may_reenable(false, false, true));
+        assert!(!may_reenable(false, true, false));
+        assert!(!may_reenable(false, false, false));
     }
 
     #[test]
