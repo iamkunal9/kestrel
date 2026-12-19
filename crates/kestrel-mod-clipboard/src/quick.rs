@@ -50,13 +50,6 @@ pub fn toggle(cx: &mut App) {
     }
 }
 
-/// The panel's window exists (for the clipboard watcher's hot interval).
-pub(crate) fn is_visible(cx: &App) -> bool {
-    cx.try_global::<QuickState>()
-        .and_then(|s| s.0)
-        .is_some_and(|h| cx.windows().contains(&h.into()))
-}
-
 fn is_open(cx: &mut App) -> bool {
     let Some(handle) = cx.default_global::<QuickState>().0 else {
         return false;
@@ -79,8 +72,9 @@ pub fn open(cx: &mut App) {
     }
     shell::remember_frontmost(cx);
     shell::close_popover(cx);
-    // The watcher may be stopped (screen was locked): poll fast while the panel is up.
+    // The watcher may be stopped (screen was locked); check for a copy right away.
     crate::ensure_watcher(cx);
+    crate::poll_once(cx);
     let bounds = Bounds::centered(None, size(px(WIDTH), px(HEIGHT)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),

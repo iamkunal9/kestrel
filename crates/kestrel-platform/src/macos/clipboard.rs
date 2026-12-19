@@ -1,9 +1,10 @@
 //! Clipboard history support (ADR-0018): pasteboard snapshot/write with nspasteboard.org
 //! markers, privacy access state, TIFF→PNG via ImageIO, input-idle and screen-lock
-//! probes for the adaptive poll, random bytes, and the history key in the Keychain.
+//! probes plus session / app-switch notifications for the adaptive poll (ADR-0057),
+//! random bytes, HMAC for blob names (ADR-0056), and the history key in the Keychain.
 
 use super::imageio::*;
-use crate::clipboard::{Access, ImageData, KeychainError, Payload, Snapshot};
+use crate::clipboard::{Access, ImageData, KeychainError, Payload, SessionEvent, Snapshot};
 use block2::RcBlock;
 use core_foundation::base::{CFType, CFTypeRef, TCFType};
 use core_foundation::boolean::CFBoolean;
@@ -15,8 +16,9 @@ use objc2::runtime::{AnyClass, AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{msg_send, sel};
 use objc2_app_kit::{
     NSPasteboard, NSPasteboardItem, NSPasteboardWriting, NSWorkspace,
-    NSWorkspaceDidWakeNotification, NSWorkspaceScreensDidWakeNotification,
-    NSWorkspaceSessionDidBecomeActiveNotification,
+    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidWakeNotification,
+    NSWorkspaceScreensDidWakeNotification, NSWorkspaceSessionDidBecomeActiveNotification,
+    NSWorkspaceSessionDidResignActiveNotification,
 };
 use objc2_foundation::{NSArray, NSData, NSNotification, NSString, NSURL};
 use std::path::PathBuf;
@@ -308,6 +310,35 @@ pub fn random_bytes(buf: &mut [u8]) {
     unsafe { libc::arc4random_buf(buf.as_mut_ptr().cast(), buf.len()) }
 }
 
+// CommonCrypto lives in libSystem, which every binary links.
+unsafe extern "C" {
+    fn CCHmac(
+        algorithm: u32,
+        key: *const std::ffi::c_void,
+        key_len: usize,
+        data: *const std::ffi::c_void,
+        data_len: usize,
+        mac_out: *mut std::ffi::c_void,
+    );
+}
+
+pub fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
+    const KCC_HMAC_ALG_SHA256: u32 = 2;
+    let mut out = [0u8; 32];
+    // SAFETY: valid input slices and a 32-byte output buffer (SHA-256 digest length).
+    unsafe {
+        CCHmac(
+            KCC_HMAC_ALG_SHA256,
+            key.as_ptr().cast(),
+            key.len(),
+            data.as_ptr().cast(),
+            data.len(),
+            out.as_mut_ptr().cast(),
+        );
+    }
+    out
+}
+
 // ------------------------------------------------------------------ Keychain
 
 #[link(name = "Security", kind = "framework")]
@@ -407,31 +438,46 @@ pub fn keychain_delete(service: &str, account: &str) {
     }
 }
 
-// ------------------------------------------------------------------ unlock / wake
+// ------------------------------------------------------------------ session events
 
-/// Sends `()` when the screen unlocks, the displays wake or the session becomes active
-/// again (fast user switching). Observers are removed on drop.
+/// Reports screen lock / unlock, fast user switching, wake and app activation as
+/// [`SessionEvent`]s. Observers are removed on drop.
 pub struct SessionWatch {
     workspace: Vec<Retained<AnyObject>>,
     distributed: Vec<Retained<AnyObject>>,
 }
 
 impl SessionWatch {
-    pub fn start(events: async_channel::Sender<()>) -> Self {
-        let block = RcBlock::new(move |_: NonNull<NSNotification>| {
-            let _ = events.try_send(());
-        });
+    pub fn start(events: async_channel::Sender<SessionEvent>) -> Self {
+        let block_for = |event: SessionEvent| {
+            let events = events.clone();
+            RcBlock::new(move |_: NonNull<NSNotification>| {
+                let _ = events.try_send(event);
+            })
+        };
         let center = NSWorkspace::sharedWorkspace().notificationCenter();
         // SAFETY: framework constants; nil object/queue → the block runs on the posting
         // (main) thread; the centre copies the block and returns an opaque token.
         let workspace = unsafe {
             [
-                NSWorkspaceScreensDidWakeNotification,
-                NSWorkspaceDidWakeNotification,
-                NSWorkspaceSessionDidBecomeActiveNotification,
+                (NSWorkspaceScreensDidWakeNotification, SessionEvent::Woke),
+                (NSWorkspaceDidWakeNotification, SessionEvent::Woke),
+                (
+                    NSWorkspaceSessionDidBecomeActiveNotification,
+                    SessionEvent::Unlocked,
+                ),
+                (
+                    NSWorkspaceSessionDidResignActiveNotification,
+                    SessionEvent::Locked,
+                ),
+                (
+                    NSWorkspaceDidActivateApplicationNotification,
+                    SessionEvent::AppActivated,
+                ),
             ]
             .into_iter()
-            .map(|name| {
+            .map(|(name, event)| {
+                let block = block_for(event);
                 msg_send![&center, addObserverForName: name, object: None::<&AnyObject>,
                     queue: None::<&AnyObject>, usingBlock: &*block]
             })
@@ -439,13 +485,22 @@ impl SessionWatch {
         };
         let distributed = distributed_center()
             .map(|dc| {
-                let name = ns("com.apple.screenIsUnlocked");
-                // SAFETY: same contract as above on NSDistributedNotificationCenter.
-                let token: Retained<AnyObject> = unsafe {
-                    msg_send![&dc, addObserverForName: &*name, object: None::<&AnyObject>,
-                        queue: None::<&AnyObject>, usingBlock: &*block]
-                };
-                vec![token]
+                [
+                    ("com.apple.screenIsLocked", SessionEvent::Locked),
+                    ("com.apple.screenIsUnlocked", SessionEvent::Unlocked),
+                ]
+                .into_iter()
+                .map(|(name, event)| {
+                    let name = ns(name);
+                    let block = block_for(event);
+                    // SAFETY: same contract as above on NSDistributedNotificationCenter.
+                    let token: Retained<AnyObject> = unsafe {
+                        msg_send![&dc, addObserverForName: &*name, object: None::<&AnyObject>,
+                            queue: None::<&AnyObject>, usingBlock: &*block]
+                    };
+                    token
+                })
+                .collect()
             })
             .unwrap_or_default();
         Self {
@@ -576,6 +631,36 @@ mod tests {
         assert_eq!(px.len(), 4);
         assert!(px[2] > 200 && px[0] < 60, "red in BGRA: {px:?}");
         assert!(thumbnail(b"not an image", 64).is_none());
+    }
+
+    #[test]
+    fn hmac_sha256_matches_rfc_4231() {
+        // RFC 4231 test case 2.
+        let mac = hmac_sha256(b"Jefe", b"what do ya want for nothing?");
+        let hex: String = mac.iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(
+            hex,
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+    }
+
+    #[test]
+    fn image_with_html_sibling_is_read_as_both() {
+        // Browsers' "Copy Image": an <img> fragment beside the PNG.
+        let pb = scratch();
+        pb.clearContents();
+        let item = NSPasteboardItem::new();
+        item.setData_forType(
+            &NSData::with_bytes(b"<meta charset='utf-8'><img src=\"https://x.y/a.png\">"),
+            &ns(HTML),
+        );
+        item.setData_forType(&NSData::with_bytes(b"\x89PNG fake"), &ns(PNG));
+        pb.writeObjects(&NSArray::from_retained_slice(&[
+            ProtocolObject::from_retained(item),
+        ]));
+        let snap = read_from(&pb, 1 << 20, 1 << 20);
+        assert!(snap.html.is_some());
+        assert_eq!(snap.image.map(|i| i.png), Some(true));
     }
 
     #[test]

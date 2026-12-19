@@ -50,7 +50,7 @@ pub fn displays() -> Vec<DisplayGeometry> {
 }
 
 pub mod clipboard {
-    use crate::clipboard::{Access, KeychainError, Payload, Snapshot};
+    use crate::clipboard::{Access, KeychainError, Payload, SessionEvent, Snapshot};
     use std::io::Read;
 
     pub fn change_count() -> isize {
@@ -64,7 +64,7 @@ pub mod clipboard {
     }
     pub struct SessionWatch;
     impl SessionWatch {
-        pub fn start(_: async_channel::Sender<()>) -> Self {
+        pub fn start(_: async_channel::Sender<SessionEvent>) -> Self {
             SessionWatch
         }
     }
@@ -93,6 +93,10 @@ pub mod clipboard {
     pub fn random_bytes(buf: &mut [u8]) {
         let ok = std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(buf));
         assert!(ok.is_ok(), "no secure randomness available");
+    }
+    /// History is never persisted without a keychain, so blob names are never needed.
+    pub fn hmac_sha256(_: &[u8], _: &[u8]) -> [u8; 32] {
+        unimplemented!("no keychain on this OS, so clipboard history is never persisted")
     }
     pub fn keychain_key(_: &str, _: &str) -> Result<[u8; 32], KeychainError> {
         Err(KeychainError {
