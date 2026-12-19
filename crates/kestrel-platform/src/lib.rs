@@ -304,6 +304,125 @@ pub fn configure_overlay(
     imp::overlay::configure(ns_view, display_id, rect, level)
 }
 
+// ---------------------------------------------------------------- voice (ADR-0021, ADR-0032)
+// Everything voice dictation needs from the OS. Compiled only with the `voice` feature.
+
+#[cfg(feature = "voice")]
+pub mod voice {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicU64};
+
+    /// Native format of the microphone stream (interleaved f32).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct AudioFormat {
+        pub sample_rate: u32,
+        pub channels: u16,
+    }
+
+    /// Receives interleaved f32 frames on the audio thread.
+    pub type AudioSink = Box<dyn FnMut(&[f32], AudioFormat) + Send>;
+
+    /// The default microphone, open while alive. Dropping it stops the stream (and the
+    /// system's mic indicator). `on_data` runs on the audio thread: keep it cheap.
+    pub struct AudioInput(#[allow(dead_code)] imp::voice::AudioInput);
+
+    impl AudioInput {
+        pub fn start(on_data: AudioSink) -> Result<(Self, AudioFormat), PlatformError> {
+            imp::voice::AudioInput::start(on_data).map(|(a, f)| (Self(a), f))
+        }
+    }
+
+    /// Which on-device recognizer the OS offers.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum SpeechEngine {
+        /// SpeechAnalyzer + SpeechTranscriber (macOS 26+).
+        Transcriber,
+        /// SFSpeechRecognizer, on-device only (older macOS; asks for Speech Recognition).
+        Legacy,
+        Unavailable,
+    }
+
+    pub fn speech_engine() -> SpeechEngine {
+        imp::voice::speech_engine()
+    }
+
+    /// One on-device recognition. `begin` returns at once and prepares the model in the
+    /// background; `feed` 16 kHz mono f32; `finish` blocks (call off the main thread).
+    /// Dropping an unfinished session cancels it.
+    pub struct SpeechSession(imp::voice::SpeechSession);
+
+    impl SpeechSession {
+        /// `locale` like `"en_US"`; `None` = the user's current locale.
+        pub fn begin(locale: Option<&str>) -> Result<Self, PlatformError> {
+            imp::voice::SpeechSession::begin(locale).map(Self)
+        }
+        pub fn feed(&mut self, pcm_16k_mono: &[f32]) {
+            self.0.feed(pcm_16k_mono)
+        }
+        pub fn finish(self, timeout: Duration) -> Result<String, PlatformError> {
+            self.0.finish(timeout)
+        }
+    }
+
+    pub struct HttpRequest {
+        pub method: &'static str,
+        pub url: String,
+        pub headers: Vec<(String, String)>,
+        pub body: Vec<u8>,
+        pub timeout: Duration,
+    }
+
+    pub struct HttpResponse {
+        pub status: u16,
+        pub body: Vec<u8>,
+    }
+
+    /// Blocking HTTP(S) request with the system stack. `progress` receives bytes received
+    /// so far; setting `cancel` aborts. Call from a background thread.
+    pub fn http_send(
+        req: &HttpRequest,
+        progress: Option<&AtomicU64>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<HttpResponse, PlatformError> {
+        imp::voice::http_send(req, progress, cancel)
+    }
+
+    pub fn sha256(data: &[u8]) -> [u8; 32] {
+        imp::voice::sha256(data)
+    }
+
+    pub fn sha256_file(path: &std::path::Path) -> Result<[u8; 32], PlatformError> {
+        imp::voice::sha256_file(path)
+    }
+
+    /// Secret from the user's keychain (generic password `service`/`account`).
+    pub fn secret_get(service: &str, account: &str) -> Option<String> {
+        imp::voice::secret_get(service, account)
+    }
+    pub fn secret_set(service: &str, account: &str, value: &str) -> Result<(), PlatformError> {
+        imp::voice::secret_set(service, account, value)
+    }
+    pub fn secret_delete(service: &str, account: &str) -> Result<(), PlatformError> {
+        imp::voice::secret_delete(service, account)
+    }
+
+    /// The Globe/fn key's system action (`AppleFnUsageType`): 0 Do Nothing, 1 Change
+    /// Input Source, 2 Emoji & Symbols, 3 Start Dictation; `None` = unset (Emoji).
+    pub fn fn_usage() -> Option<i64> {
+        imp::voice::read_fn_usage()
+    }
+    /// Persist a new Globe action (`None` removes the key). Returns true if it applied
+    /// immediately; false means it takes effect after logging out and in.
+    pub fn set_fn_usage(value: Option<i64>) -> bool {
+        imp::voice::write_fn_usage(value) && imp::voice::apply_fn_usage(value.unwrap_or(2))
+    }
+
+    /// Display (id as in `DisplayGeometry::id`) holding the frontmost app's window.
+    pub fn focused_display() -> Option<u32> {
+        imp::voice::focused_display()
+    }
+}
+
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;

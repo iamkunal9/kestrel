@@ -7,6 +7,8 @@ pub mod overlay;
 pub mod permissions;
 mod power;
 mod status_item;
+#[cfg(feature = "voice")]
+pub mod voice;
 
 pub use displays::displays;
 pub use metrics::process_sample;

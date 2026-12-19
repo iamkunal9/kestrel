@@ -1,18 +1,56 @@
-//! Hold-fn voice dictation (Wispr Flow replacement). Phase 1: module shell only; the fn
-//! event tap, notch HUD and speech engines land in Phase 4 (ADR-0016, ADR-0021).
+//! Hold-fn voice dictation (Wispr Flow replacement; ADR-0016, ADR-0021, ADR-0032).
+//!
+//! Hold fn (or press the toggle shortcut) → the mic opens and a notch HUD shows live
+//! levels → release → the clip is trimmed, transcribed by the chosen engine (Apple
+//! on-device by default, optional local whisper.cpp, or an OpenAI-compatible cloud) and
+//! pasted at the cursor. Nothing runs while idle except the fn event tap.
 
-use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, Window, div};
-use kestrel_module_api::Module;
-use kestrel_ui::components::{card, icon_tile, keycap, muted, pane_header, planned_card};
-use kestrel_ui::theme::space;
-use kestrel_ui::{Theme, Typography};
+mod cloud;
+mod dictation;
+mod dsp;
+mod engine;
+mod globe;
+mod hud;
+mod models;
+mod press;
+mod settings;
+mod view;
+#[cfg(feature = "whisper")]
+mod whisper;
+
+use gpui::{AnyElement, App, SharedString, Window};
+use kestrel_core::{FeedItem, FeedKind};
+use kestrel_module_api::{Command, Hotkey, Module, Permission};
+
+pub use settings::{EngineKind, ID, VoiceSettings};
+
+pub const TOGGLE_HOTKEY: &str = "voice.toggle";
+pub const TOGGLE_DEFAULT: &str = "ctrl-alt-space";
 
 #[derive(Default)]
 pub struct VoiceModule;
 
+const KEYWORDS: &[&str] = &[
+    "dictate",
+    "dictation",
+    "voice",
+    "speech",
+    "transcribe",
+    "wispr",
+];
+
+fn title_for(text: &str) -> String {
+    const MAX: usize = 60;
+    if text.chars().count() <= MAX {
+        return text.to_owned();
+    }
+    let cut: String = text.chars().take(MAX).collect();
+    format!("{}…", cut.trim_end())
+}
+
 impl Module for VoiceModule {
     fn id(&self) -> &'static str {
-        "voice"
+        ID
     }
     fn name(&self) -> &'static str {
         "Voice"
@@ -24,68 +62,103 @@ impl Module for VoiceModule {
         "mic"
     }
 
-    fn card(&self, _window: &mut Window, cx: &mut App) -> AnyElement {
-        let t = Theme::get(cx);
-        card(&t)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(space::XS)
-                            .child(icon_tile(&t, "mic", 24., true))
-                            .child(
-                                div()
-                                    .t_title_md()
-                                    .text_color(t.colors.on_surface)
-                                    .child("Voice"),
-                            ),
-                    )
-                    .child(keycap(&t, "fn")),
-            )
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .pt(space::XS)
-                    .child(muted(&t, "Apple on-device"))
-                    .child(
-                        div()
-                            .t_label_sm()
-                            .text_color(t.colors.on_surface_variant)
-                            .child("Phase 4"),
-                    ),
-            )
-            .into_any_element()
+    fn activate(&self, cx: &mut App) {
+        dictation::activate(cx);
+        dictation::dev_hook(cx);
     }
 
-    fn settings_pane(&self, _window: &mut Window, cx: &mut App) -> AnyElement {
-        let t = Theme::get(cx);
-        div()
-            .flex()
-            .flex_col()
-            .gap(space::LG)
-            .child(pane_header(
-                &t,
-                "Voice & Models",
-                "Hold fn to dictate; release to paste at the cursor.",
-                Some(keycap(&t, "Hold fn").into_any_element()),
-            ))
-            .child(planned_card(
-                &t,
-                "Phase 4",
-                &[
-                    "Transcription engine: Apple on-device (default), local whisper.cpp, or cloud",
-                    "On-device models: whisper tiny.en (32 MB), base.en (82 MB), large-v3-turbo (574 MB)",
-                    "Notch-hugging live HUD with level meter; audio stays in RAM only",
-                    "Hold fn to dictate (release to paste); Metal acceleration for local models",
-                ],
-            ))
-            .child(muted(&t, "Cloud provider for the \"WhisperFlow\" option is still to be decided (see docs/decisions)."))
-            .into_any_element()
+    fn suspend(&self, cx: &mut App) {
+        dictation::suspend(cx);
+    }
+
+    fn card(&self, window: &mut Window, cx: &mut App) -> AnyElement {
+        view::card_view(window, cx)
+    }
+
+    fn settings_pane(&self, window: &mut Window, cx: &mut App) -> AnyElement {
+        view::pane_view(window, cx)
+    }
+
+    fn status(&self, cx: &App) -> Option<SharedString> {
+        dictation::status_text(cx).map(|s| format!("Voice · {s}").into())
+    }
+
+    fn hotkeys(&self) -> Vec<Hotkey> {
+        vec![Hotkey::new(
+            TOGGLE_HOTKEY,
+            "Start / stop dictation",
+            TOGGLE_DEFAULT,
+            dictation::toggle,
+        )]
+    }
+
+    fn permissions(&self) -> &'static [Permission] {
+        &[Permission::Microphone, Permission::Accessibility]
+    }
+
+    fn commands(&self, cx: &App) -> Vec<Command> {
+        let listening = dictation::is_listening(cx);
+        let mut cmds = vec![
+            Command::new(
+                "voice.start",
+                if listening {
+                    "Stop dictation"
+                } else {
+                    "Start dictation"
+                },
+                "mic",
+                |_, cx| dictation::toggle(cx),
+            )
+            .subtitle("Voice")
+            .keywords(KEYWORDS),
+        ];
+        if let Some(last) = dictation::with_history(cx, |h| h.front().map(|d| d.text.clone())) {
+            cmds.push(
+                Command::new(
+                    "voice.copy_last",
+                    "Copy last dictation",
+                    "clipboard",
+                    |_, cx| dictation::copy_last(cx),
+                )
+                .subtitle(title_for(&last))
+                .keywords(KEYWORDS),
+            );
+        }
+        cmds
+    }
+
+    fn recent(&self, limit: usize, cx: &App) -> Vec<FeedItem> {
+        dictation::with_history(cx, |h| {
+            h.iter()
+                .take(limit)
+                .map(|d| FeedItem {
+                    module: ID,
+                    key: d.key,
+                    kind: FeedKind::Voice,
+                    icon: "mic",
+                    title: title_for(&d.text),
+                    subtitle: format!("Kestrel Voice · {} chars", d.text.chars().count()),
+                    at: d.at,
+                    pinned: false,
+                })
+                .collect()
+        })
+    }
+
+    fn open_item(&self, key: u64, _window: &mut Window, cx: &mut App) {
+        dictation::paste_again(key, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_transcripts_get_short_titles() {
+        assert_eq!(title_for("short"), "short");
+        let long = "word ".repeat(30);
+        let t = title_for(&long);
+        assert!(t.ends_with('…') && t.chars().count() <= 61);
     }
 }

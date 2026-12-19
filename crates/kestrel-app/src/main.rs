@@ -159,6 +159,8 @@ fn dev_open_on_launch(cx: &mut App) {
                 cx,
             );
         }
+        // `voice-hud[:transcribing]` and `voice-file:<wav>` are handled by the voice module.
+        (s, _) if s.starts_with("voice") => {}
         _ => log::warn!("KESTREL_OPEN: unknown surface {what}"),
     }
 }

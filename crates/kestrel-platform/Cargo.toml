@@ -6,6 +6,11 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Voice dictation services (ADR-0021, ADR-0032): cpal capture, Swift speech shim,
+# NSURLSession, Keychain, CFPreferences. Off unless the voice module is built.
+voice = ["dep:cpal"]
+
 [dependencies]
 async-channel.workspace = true
 log.workspace = true
@@ -17,6 +22,7 @@ objc2.workspace = true
 block2.workspace = true
 objc2-foundation.workspace = true
 objc2-app-kit.workspace = true
+cpal = { workspace = true, optional = true }
 
 [lints]
 workspace = true

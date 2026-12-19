@@ -4,6 +4,7 @@
 //! Views must take colors, sizes and fonts from here — never hard-code them.
 
 pub mod components;
+pub mod text_field;
 pub mod theme;
 pub mod typography;
 
