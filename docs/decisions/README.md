@@ -40,6 +40,10 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0038](0038-keep-awake-trigger-sources.md) | Keep Awake triggers: crossing-only battery guard, NSWorkspace + armed-only process scan, stat-poll download watch | Accepted | 2026-12-19 |
 | [0039](0039-first-run-onboarding.md) | First-run welcome window and the `onboarded` settings flag | Accepted | 2026-12-19 |
 | [0040](0040-notch-hud-hardware-silhouette.md) | Notch HUD drawn as the camera housing "growing", no Esc keycap | Accepted | 2026-12-19 |
+| [0041](0041-fn-tap-listen-only-own-thread.md) | Hold-fn tap: listen-only on its own thread, Input Monitoring first, watchdog | Accepted | 2026-12-19 |
+| [0042](0042-voice-failure-recovery-retry-streaming-downloads.md) | Voice failure recovery: keep a failed clip 60 s for Retry; streamed, resumable model downloads | Accepted | 2026-12-19 |
+| [0043](0043-clipboard-hardening-text-cap-log-recovery-keychain-retry.md) | Clipboard hardening: 8 MB text cap, log resync with backups, Keychain retry, event-driven watcher | Accepted | 2026-12-19 |
+| [0044](0044-capture-save-fallback-shared-base-buffer-ocr-process-group.md) | Capture robustness: capture timeout, atomic saves with Desktop fallback, one shared base buffer, OCR helper process group | Accepted | 2026-12-19 |
 | [0045](0045-malloc-space-efficient-single-instance-logs.md) | Runtime hygiene: `MallocSpaceEfficient`, one instance per user, file log + crash record | Accepted | 2026-12-19 |
 
 ## Known decisions without an ADR yet
