@@ -93,8 +93,8 @@ pub fn paste_text(text: String, mode: PasteMode, cx: &mut App) {
 }
 
 fn read_plain_text() -> Option<String> {
-    // Only needed for Restore mode; read lazily via the clipboard module's reader if present.
-    None
+    // 1 MB cap: restoring is for ordinary text clips, not huge payloads.
+    kestrel_platform::clipboard::read(1 << 20).text
 }
 
 /// The AppKit `NSView*` (or platform equivalent) behind a GPUI window.

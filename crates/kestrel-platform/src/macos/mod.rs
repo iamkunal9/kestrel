@@ -9,6 +9,8 @@ pub mod overlay;
 pub mod permissions;
 mod power;
 mod status_item;
+#[cfg(feature = "voice")]
+pub mod voice;
 pub mod watch;
 
 pub use displays::displays;

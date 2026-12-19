@@ -67,11 +67,15 @@ Cross-platform: only `kestrel-platform` (and the Swift shim for voice) contains 
 - OCR/QR via Vision in `--ocr-worker` helper process; PII auto-blur.
 - Hotkeys ⇧⌘1/⇧⌘2/⌃⌥⌘O; Screenshots settings pane. Scrolling capture: Phase 3b.
 
-### Phase 4 — Voice (Wispr Flow replacement)
-- Hold-fn event tap (Accessibility), fn-usage onboarding; cpal capture only while held; level meter.
-- Notch HUD (`KestrelVoiceHUD`) hugging the notch, fallback pill on non-notched displays.
-- Engine trait: Apple SpeechTranscriber (Swift shim) default → whisper-rs local models + downloader (resume, SHA-256) → OpenAI-compatible cloud over NSURLSession.
-- Paste at cursor, record as Voice item in feed; Voice & Models settings pane.
+### Phase 4 — Voice (Wispr Flow replacement) (done 2026-12-19; ADR-0021, 0032–0034)
+- Hold fn (event tap, Accessibility) → mic opens (cpal, only while held) → notch HUD → release → trim → transcribe → paste at cursor (`shell::paste_text`, Keep by default). Taps < 250 ms ignored, Esc cancels, fn-chords abort. Toggle hotkey `voice.toggle` (⌃⌥Space) plus the card's "Dictate" and the "Start dictation" command for keyboards without fn.
+- Engines behind one `Transcriber` trait: Apple on-device default (SpeechTranscriber on macOS 26+, SFSpeechRecognizer fallback) via `kestrel-platform/swift/SpeechShim.swift` (static lib from build.rs, C ABI); optional whisper.cpp (`--features whisper`, off by default, unloads after 60 s); Cloud (OpenAI-compatible) over NSURLSession with base URL/model settings and the key in the Keychain.
+- Hand-rolled DSP: downmix, windowed-sinc + linear resampler to 16 kHz, 50 ms RMS levels, energy-gate trimming. Audio and the last 50 transcripts are RAM-only. No pre-roll: the HUD shows at once and the bars go live on the first buffer.
+- Notch HUD (`KestrelVoiceHUD`): non-activating status-level window that hugs the notch of the frontmost app's display (pill under the menu bar elsewhere), ≤ 20 fps only while open; notices ("No speech detected", errors) as a short pill.
+- Voice & Models pane: engine cards (Apple / whisper.cpp / Cloud), cloud fields (new `kestrel-ui::text_field::TextField`), model list with real sizes and Download (Range resume, SHA-256) / Use / Delete, toggles, Globe-key "Set to Do Nothing" with on-disk backup and Restore.
+- Dev hooks: `KESTREL_OPEN=voice-hud[:transcribing]`, `KESTREL_OPEN=voice-file:<16-bit wav>`; examples `speech_file`, `mic_probe` in kestrel-platform.
+- Measured (M2, macOS 27.0.1): Apple engine 0.60 s cold / 0.08 s warm (1.4 s clip), 0.30 / 0.22 s (8.5 s clip); full app pipeline on a 48 kHz stereo file 0.26–0.34 s for 4.1 s audio. whisper tiny.en: 8 s first (Metal compile) / 117 ms warm. Release binary 5,046,576 B (+206,816 B for voice vs. a no-voice build). Footprint: idle 11 MB (0.10 s CPU in 30 s), 25 MB peak while transcribing, 17–19 MB after. Mic first buffer 177 ms.
+- Not verified end-to-end: the fn tap and the synthetic paste (the dev terminal has no Accessibility); SpeechAnalyzer permission behaviour inside a signed `.app`; the legacy macOS < 26 path. Toggle-mode Esc only via the HUD keycap.
 
 ### Phase 5 — Polish & ship (built 2026-12-19; Developer ID signing/notarization pending)
 - Launch at login (SMAppService), permissions onboarding flow, bundle script, signing/notarization, CI with Xcode (precompiled shaders), memory/CPU regression check in CI.

@@ -16,6 +16,8 @@ awake     = ["dep:kestrel-mod-awake"]
 clipboard = ["dep:kestrel-mod-clipboard"]
 capture   = ["dep:kestrel-mod-capture"]
 voice     = ["dep:kestrel-mod-voice"]
+# Local whisper.cpp engine for Voice (+~1.7 MB; ADR-0032). Off by default.
+whisper   = ["voice", "kestrel-mod-voice/whisper"]
 # Compile Metal shaders at runtime: needed on machines with only Command Line
 # Tools (no Xcode `metal` tool). Release/CI builds disable it (ADR-0009).
 dev-shaders = ["gpui_platform/runtime_shaders"]

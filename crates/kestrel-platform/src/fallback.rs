@@ -2,6 +2,9 @@
 
 use super::*;
 
+#[cfg(feature = "voice")]
+pub mod voice;
+
 pub fn data_dir() -> PathBuf {
     std::env::var_os("HOME")
         .map(PathBuf::from)
