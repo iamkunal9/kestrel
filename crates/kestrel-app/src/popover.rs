@@ -167,7 +167,7 @@ impl Popover {
 
         let show_metrics = settings_ref(cx).is_some_and(|s| s.show_metrics);
         let telemetry = show_metrics.then(|| {
-            let model = cx.new(TelemetryModel::new);
+            let model = cx.new(|cx| TelemetryModel::new(window, cx));
             cx.new(|cx| TelemetryText::new(model, TelemetryFormat::CpuMem, cx))
         });
         Self { body, telemetry }
@@ -333,11 +333,6 @@ impl PopoverBody {
                 self.close(window, cx);
                 return open_item(&item, window, cx);
             }
-            "," if m.platform => {
-                self.close(window, cx);
-                return crate::settings_window::open(None, cx);
-            }
-            "q" if m.platform => return cx.quit(),
             _ if m.platform || m.control => return,
             _ => match &k.key_char {
                 Some(ch) if !ch.chars().any(char::is_control) => {
@@ -761,13 +756,40 @@ impl Render for PopoverBody {
                 .child(tabs)
                 .child(feed)
         };
+        let notice = cx
+            .try_global::<crate::AppNotice>()
+            .and_then(|n| n.0.clone())
+            .map(|text| {
+                div()
+                    .px(space::MD)
+                    .py(space::SM)
+                    .border_b(HAIRLINE)
+                    .border_color(t.colors.outline_variant)
+                    .t_body_sm()
+                    .text_color(t.colors.error)
+                    .child(text)
+            });
         div()
             .id("popover-body")
             .track_focus(&self.focus)
+            // ⌘W/⌘Q/⌘, (window_keys); ⌘W closes like Esc.
+            .key_context(kestrel_ui::actions::CONTEXT)
+            .on_action(
+                cx.listener(|this, _: &kestrel_ui::actions::CloseWindow, window, cx| {
+                    this.close(window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &kestrel_ui::actions::OpenSettings, window, cx| {
+                    this.close(window, cx);
+                    crate::settings_window::open(None, cx);
+                }),
+            )
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
             .flex()
             .flex_col()
+            .children(notice)
             .child(
                 div()
                     .flex_1()

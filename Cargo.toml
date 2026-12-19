@@ -65,9 +65,11 @@ strip = true
 debug = 0
 incremental = false
 
-# Hybrid optimisation (ADR-0052): size-optimised everywhere except the hot paths —
-# GPUI layout/paint (draw+present 15–25 % faster, measured) and our pixel/audio loops
-# (pixelate 4.25x, resampler 4.17x faster, measured). Costs ~1.2–1.4 MB.
+# Hybrid optimisation (ADR-0052, amended by ADR-0060): size-optimised everywhere except
+# GPUI's measured hot paths — layout/paint and the Metal platform layer (draw+present
+# 15–25 % faster). Our own crates (kestrel-ui, capture, voice) are back at "z": at 3 their
+# mostly cold UI code cost ~0.4 MB, while their hot loops (pixelate, resampler) run
+# once per capture/dictation, not per frame (ADR-0060).
 [profile.release.package.gpui]
 opt-level = 3
 [profile.release.package.taffy]
@@ -75,12 +77,6 @@ opt-level = 3
 [profile.release.package.gpui_platform_apple]
 opt-level = 3
 [profile.release.package.gpui_platform_macos]
-opt-level = 3
-[profile.release.package.kestrel-ui]
-opt-level = 3
-[profile.release.package.kestrel-mod-capture]
-opt-level = 3
-[profile.release.package.kestrel-mod-voice]
 opt-level = 3
 
 [profile.profiling]

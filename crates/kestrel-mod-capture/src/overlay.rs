@@ -282,6 +282,9 @@ impl Overlay {
 /// QA hook (`KESTREL_CAPTURE_SELECT=x,y,w,h` in display points): show that selection,
 /// then take it after a moment, so the pipeline can be exercised without synthetic input.
 fn dev_auto_select(cx: &mut Context<Overlay>) {
+    if !crate::DEV_HOOKS {
+        return;
+    }
     let Ok(spec) = std::env::var("KESTREL_CAPTURE_SELECT") else {
         return;
     };

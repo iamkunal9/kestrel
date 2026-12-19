@@ -48,6 +48,42 @@ pub fn seconds_until(now_of_day: u32, hour: u8, minute: u8) -> u32 {
     }
 }
 
+/// Time from `now` until the next local `hour:minute`, using `local` (wall-clock hour
+/// and minute of an instant) so a daylight-saving change in between is accounted for:
+/// the plain 24 h estimate is corrected by the change in UTC offset it crosses. A time
+/// skipped by the change (02:30 on a spring-forward night) resolves to just after it.
+pub fn until_local(
+    now: SystemTime,
+    hour: u8,
+    minute: u8,
+    local: impl Fn(SystemTime) -> (u32, u32),
+) -> Duration {
+    let of_day = |t: SystemTime| {
+        let (h, m) = local(t);
+        let secs = t
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() % 60) as u32;
+        h * 3600 + m * 60 + secs
+    };
+    let estimate = Duration::from_secs(u64::from(seconds_until(of_day(now), hour, minute)));
+    let Some(at) = now.checked_add(estimate) else {
+        return estimate;
+    };
+    // Wall-clock error at the estimate, wrapped to ±12 h (an offset change is < 12 h).
+    let target = i64::from(hour) * 3600 + i64::from(minute) * 60;
+    let mut delta = target - i64::from(of_day(at));
+    if delta > 12 * 3600 {
+        delta -= 24 * 3600;
+    } else if delta < -12 * 3600 {
+        delta += 24 * 3600;
+    }
+    let secs = estimate.as_secs() as i64 + delta;
+    if delta == 0 || secs <= 0 {
+        return estimate;
+    }
+    Duration::from_secs(secs as u64)
+}
+
 impl Preset {
     pub const QUICK: [Preset; 3] = [Preset::Minutes(15), Preset::Minutes(60), Preset::Indefinite];
     /// Choices offered under "Custom" (plus an "until" time).
@@ -62,17 +98,12 @@ impl Preset {
     pub fn duration(self) -> Option<Duration> {
         match self {
             Preset::Minutes(m) => Some(Duration::from_secs(u64::from(m) * 60)),
-            Preset::Until { hour, minute } => {
-                let now = SystemTime::now();
-                let (h, m) = kestrel_platform::local_hour_minute(now);
-                let secs = now
-                    .duration_since(SystemTime::UNIX_EPOCH)
-                    .map_or(0, |d| d.as_secs() % 60) as u32;
-                let of_day = h * 3600 + m * 60 + secs;
-                Some(Duration::from_secs(u64::from(seconds_until(
-                    of_day, hour, minute,
-                ))))
-            }
+            Preset::Until { hour, minute } => Some(until_local(
+                SystemTime::now(),
+                hour,
+                minute,
+                kestrel_platform::local_hour_minute,
+            )),
             Preset::Indefinite => None,
         }
     }
@@ -902,6 +933,34 @@ mod tests {
         assert_eq!(seconds_until(18 * 3600 + 30, 18, 0), 24 * 3600 - 30);
         assert_eq!(seconds_until(18 * 3600, 18, 0), 24 * 3600);
         assert_eq!(seconds_until(23 * 3600, 1, 0), 2 * 3600);
+    }
+
+    #[test]
+    fn until_crosses_daylight_saving_changes() {
+        let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000 * 86_400);
+        let switch = t0 + Duration::from_secs(4 * 3600);
+        // Local = UTC + `before` until `switch`, then UTC + `after` (hours).
+        let zone = |before: i64, after: i64| {
+            move |t: SystemTime| {
+                let utc = t.duration_since(SystemTime::UNIX_EPOCH).unwrap().as_secs() as i64;
+                let off = if t < switch { before } else { after };
+                let l = (utc + off * 3600).rem_euclid(86_400);
+                ((l / 3600) as u32, (l % 3600 / 60) as u32)
+            }
+        };
+        // No change: 22:00 → 08:00 is 10 h.
+        let same = zone(22, 22);
+        assert_eq!(until_local(t0, 8, 0, same), Duration::from_secs(10 * 3600));
+        // Clocks go back an hour overnight: 22:00 → 08:00 is 11 h of real time.
+        let back = zone(22, 21);
+        let d = until_local(t0, 8, 0, back);
+        assert_eq!(d, Duration::from_secs(11 * 3600));
+        assert_eq!(back(t0 + d), (8, 0));
+        // Clocks go forward: 9 h.
+        let fwd = zone(22, 23);
+        let d = until_local(t0, 8, 0, fwd);
+        assert_eq!(d, Duration::from_secs(9 * 3600));
+        assert_eq!(fwd(t0 + d), (8, 0));
     }
 
     #[test]

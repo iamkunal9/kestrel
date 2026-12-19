@@ -10,10 +10,12 @@ mod onboarding;
 mod popover;
 mod settings_window;
 mod telemetry;
+mod window_keys;
 
 use gpui::{ActivationPolicy, App, Global, QuitMode};
 use kestrel_core::settings::Appearance;
 use kestrel_module_api::{AppSettings, ModuleRegistry};
+use kestrel_platform::instance::LockError;
 use kestrel_platform::{StatusItem, StatusItemConfig};
 use kestrel_ui::ThemeMode;
 use std::time::Instant;
@@ -29,6 +31,15 @@ pub fn theme_mode(a: Appearance) -> ThemeMode {
         Appearance::Dark => ThemeMode::Dark,
     }
 }
+
+/// QA/screenshot hooks driven by environment variables (`KESTREL_OPEN`,
+/// `KESTREL_SCROLL_BENCH`): debug builds and the `dev-hooks` feature only (ADR-0061).
+pub const DEV_HOOKS: bool = cfg!(any(debug_assertions, feature = "dev-hooks"));
+
+/// A problem the user should see, shown at the top of the popover (e.g. no data folder).
+#[derive(Default)]
+pub struct AppNotice(pub Option<String>);
+impl Global for AppNotice {}
 
 // Returns multi-MB screenshot buffers to the OS on free (ADR-0030).
 #[cfg(feature = "capture")]
@@ -46,12 +57,24 @@ fn main() {
     logger::init();
     let started = Instant::now();
     // One Kestrel per user: a second launch asks the first to show itself (review H4).
+    // Only real lock contention means "already running"; if the lock file cannot be
+    // made (full disk, unwritable data folder), run anyway and say so in the popover.
+    let mut lock_notice = None;
     let _instance = match kestrel_platform::instance::acquire() {
-        Ok(lock) => lock,
-        Err(err) => {
-            log::warn!("{err}; asking it to open its popover");
+        Ok(lock) => Some(lock),
+        Err(LockError::AlreadyRunning) => {
+            log::warn!("another Kestrel is running; asking it to open its popover");
             kestrel_platform::instance::notify_running();
             return;
+        }
+        Err(err @ LockError::Unavailable(_)) => {
+            log::error!("{err}; continuing without the single-instance lock");
+            lock_notice = Some(format!(
+                "Kestrel could not use its data folder {} ({err}). Settings and history may not \
+                 be saved, and a second copy of Kestrel would not be detected.",
+                kestrel_platform::data_dir().display()
+            ));
+            None
         }
     };
     gpui_platform::application()
@@ -61,6 +84,8 @@ fn main() {
         .run(move |cx: &mut App| {
             // No Dock icon, no app menu (LSUIElement equivalent at runtime).
             cx.set_activation_policy(ActivationPolicy::Accessory);
+            cx.set_global(AppNotice(lock_notice));
+            window_keys::init(cx);
 
             let settings = AppSettings::load(kestrel_platform::data_dir().join("settings.json"));
             let mode = theme_mode(settings.settings.appearance);
@@ -132,7 +157,7 @@ fn main() {
             })
             .detach();
 
-            if std::env::var_os("KESTREL_OPEN").is_none() {
+            if !DEV_HOOKS || std::env::var_os("KESTREL_OPEN").is_none() {
                 onboarding::open_if_first_run(cx);
             }
             dev_open_on_launch(cx);
@@ -240,6 +265,9 @@ pub fn toggle_popover_from_hotkey(cx: &mut App) {
 /// Dev aid for screenshots/tests: `KESTREL_OPEN=popover|settings[:pane]|onboarding|hotkey:<id>` opens a surface
 /// at launch without clicking the menu bar.
 fn dev_open_on_launch(cx: &mut App) {
+    if !DEV_HOOKS {
+        return;
+    }
     let Ok(what) = std::env::var("KESTREL_OPEN") else {
         return;
     };
