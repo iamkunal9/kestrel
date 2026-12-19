@@ -29,7 +29,7 @@ use kestrel_ui::theme::{motion, space};
 use kestrel_ui::{Palette, Typography};
 use std::time::{Duration, Instant};
 
-pub const BARS: usize = 5;
+pub const BARS: usize = 4;
 /// Minimum time between live redraws: ~30 fps on 60 and 120 Hz displays (a frame that
 /// arrives a little early still draws, so 60 Hz lands on every second vsync).
 const FRAME: Duration = Duration::from_millis(30);
@@ -54,16 +54,31 @@ pub struct HudLayout {
 impl HudLayout {
     pub fn for_height(h: f32) -> Self {
         let h = h.max(24.0);
+        // The mark and the bar group are the same square size so the two wings balance
+        // (user feedback 2026-12-20): 4 bars of width w with gaps g fill exactly `mark`.
+        let mark = (h * 0.5).round();
+        let bar_width = (mark / 6.4).max(2.0);
+        let bar_gap = (mark - BARS as f32 * bar_width) / (BARS - 1) as f32;
         Self {
             h,
             wing: (h * 1.25).round(),
             shoulder: (h * 0.19).round().max(4.0),
             bottom: (h * 0.32).round(),
-            mark: (h * 0.44).round(),
-            bar_width: 3.0,
-            bar_gap: 2.0,
-            bar_max: (h * 0.5).round(),
+            mark,
+            bar_width,
+            bar_gap,
+            bar_max: mark,
         }
+    }
+
+    /// Notch HUD: content sized from the notch height, but the black band drops a little
+    /// below the housing (~0.22·h: +7 pt on a 32 pt notch) so it reads as the notch
+    /// growing, not as a strip glued under the bezel (ADR-0053).
+    pub fn for_notch(notch_h: f32) -> Self {
+        let mut l = Self::for_height(notch_h);
+        l.h = (l.h + (notch_h * 0.22).round()).round();
+        l.bottom = (l.h * 0.36).round();
+        l
     }
 
     #[cfg(test)]
@@ -109,10 +124,11 @@ pub fn frame(d: &DisplayGeometry) -> HudFrame {
                     layout: l,
                 }
             } else {
+                let l = HudLayout::for_notch(h);
                 let total = w + 2.0 * (l.wing + l.shoulder);
                 HudFrame {
                     display_id: d.id,
-                    rect: ((x - l.wing - l.shoulder).round(), 0.0, total.round(), h),
+                    rect: ((x - l.wing - l.shoulder).round(), 0.0, total.round(), l.h),
                     shape: HudShape::Notch { notch_width: w },
                     layout: l,
                 }
@@ -488,14 +504,23 @@ mod tests {
         let a = HudLayout::for_height(32.0); // 14" / 13" / 15" default scaling
         assert_eq!(
             (a.wing, a.shoulder, a.bottom, a.mark, a.bar_max),
-            (40.0, 6.0, 10.0, 14.0, 16.0)
+            (40.0, 6.0, 10.0, 16.0, 16.0)
         );
         let b = HudLayout::for_height(38.0); // 16" default scaling
         assert_eq!((b.wing, b.shoulder, b.bottom), (48.0, 7.0, 12.0));
-        assert!(
-            a.bars_width() < a.wing - 8.0,
-            "bars must fit the wing with padding"
-        );
+        // Balanced wings: the bar group is exactly as wide as the mark.
+        for l in [a, b] {
+            assert!(
+                (l.bars_width() - l.mark).abs() < 0.01,
+                "bars {} vs mark {}",
+                l.bars_width(),
+                l.mark
+            );
+            assert!(l.bar_gap >= 1.0 && l.mark < l.wing - 8.0);
+        }
+        // The notch band drops below the housing.
+        assert_eq!(HudLayout::for_notch(32.0).h, 39.0);
+        assert_eq!(HudLayout::for_notch(38.0).h, 46.0);
     }
 
     #[test]
@@ -507,8 +532,8 @@ mod tests {
         let (x, y, w, h) = f.rect;
         assert_eq!(
             (y, h),
-            (0.0, 32.0),
-            "flush with the top edge, exactly notch height"
+            (0.0, 39.0),
+            "flush with the top edge, a little below the notch"
         );
         assert!((x + w / 2.0 - 756.0).abs() <= 0.5, "centred on the notch");
         assert_eq!(w, 185.0 + 2.0 * (40.0 + 6.0));

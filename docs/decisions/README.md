@@ -39,7 +39,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0037](0037-launch-at-login-smappservice.md) | Launch at login via `objc2-service-management` (`SMAppService.mainAppService`) | Accepted | 2026-12-19 |
 | [0038](0038-keep-awake-trigger-sources.md) | Keep Awake triggers: crossing-only battery guard, NSWorkspace + armed-only process scan, stat-poll download watch | Accepted | 2026-12-19 |
 | [0039](0039-first-run-onboarding.md) | First-run welcome window and the `onboarded` settings flag | Accepted | 2026-12-19 |
-| [0040](0040-notch-hud-hardware-silhouette.md) | Notch HUD drawn as the camera housing "growing", no Esc keycap | Accepted | 2026-12-19 |
+| [0040](0040-notch-hud-hardware-silhouette.md) | Notch HUD drawn as the camera housing "growing", no Esc keycap | Accepted (height and balance amended by 0053) | 2026-12-19 |
 | [0041](0041-fn-tap-listen-only-own-thread.md) | Hold-fn tap: listen-only on its own thread, Input Monitoring first, watchdog | Accepted | 2026-12-19 |
 | [0042](0042-voice-failure-recovery-retry-streaming-downloads.md) | Voice failure recovery: keep a failed clip 60 s for Retry; streamed, resumable model downloads | Accepted | 2026-12-19 |
 | [0043](0043-clipboard-hardening-text-cap-log-recovery-keychain-retry.md) | Clipboard hardening: 8 MB text cap, log resync with backups, Keychain retry, event-driven watcher | Accepted | 2026-12-19 |
@@ -52,6 +52,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0050](0050-no-os-or-fs-work-in-render-voice-awake.md) | Voice and Keep Awake: no OS or file-system work in `render`, async fn-tap start, HUD paced by the display link, ephemeral model downloads | Accepted | 2026-12-19 |
 | [0051](0051-frame-rate-caps-for-capture-and-hud-windows.md) | No 30 fps caps on the capture overlay, annotator, pins and voice HUD | Accepted | 2026-12-19 |
 | [0052](0052-hybrid-opt-level.md) | Hybrid optimisation: opt-level 3 for hot crates, "z" for the rest | Accepted | 2026-12-19 |
+| [0053](0053-notch-hud-taller-balanced.md) | Notch HUD: band drops below the notch; balanced wings | Accepted | 2026-12-20 |
 
 ## Known decisions without an ADR yet
 - Closed-lid keep-awake (needs a privileged helper: `SMAppService.daemon` or sudoers rule for `pmset -a disablesleep`, plus a crash-safe watchdog) — out of v1 per ADR-0017.

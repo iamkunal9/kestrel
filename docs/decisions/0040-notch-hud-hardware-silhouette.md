@@ -1,6 +1,6 @@
 # 0040. Notch HUD drawn as the camera housing "growing", no Esc keycap
 
-- **Status:** Accepted
+- **Status:** Accepted (height and balance amended by 0053)
 - **Date:** 2026-12-19
 
 ## Context

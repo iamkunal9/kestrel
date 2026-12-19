@@ -96,6 +96,7 @@ pub struct SettingsContent {
     recording: Option<&'static str>,
     /// "… footprint" line in the General pane.
     footprint: Entity<TelemetryText>,
+    scroll: gpui::ScrollHandle,
 }
 
 impl SettingsWindow {
@@ -124,8 +125,12 @@ impl SettingsWindow {
                 focus,
                 recording: None,
                 footprint,
+                scroll: gpui::ScrollHandle::new(),
             }
         });
+        if std::env::var_os("KESTREL_SCROLL_BENCH").is_some() {
+            scroll_bench(content.clone(), window);
+        }
         Self { content, telemetry }
     }
 
@@ -637,10 +642,60 @@ impl Render for SettingsContent {
                     .min_w_0()
                     .h_full()
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .px(space::XL)
                     .pt(px(28.))
                     .pb(space::XL)
                     .child(pane),
             )
     }
+}
+
+/// Dev aid: `KESTREL_SCROLL_BENCH=1 KESTREL_OPEN=settings:<pane>` scrolls the pane every
+/// display frame for 5 s (moving the offset and notifying the view, as a scroll wheel
+/// does) and prints fps and this process's CPU % of one core.
+fn scroll_bench(content: Entity<SettingsContent>, window: &mut Window) {
+    struct Run {
+        content: Entity<SettingsContent>,
+        started: std::time::Instant,
+        before: kestrel_platform::ProcessSample,
+        frames: u32,
+    }
+    fn tick(mut run: Run, window: &mut Window, cx: &mut App) {
+        let t = run.started.elapsed().as_secs_f32();
+        if t >= 6.0 {
+            let after = kestrel_platform::ProcessSample::now();
+            let secs = t - 1.0;
+            eprintln!(
+                "scroll-bench: {} frames in {secs:.1}s = {:.0} fps, CPU {:.1}% of one core",
+                run.frames,
+                run.frames as f32 / secs,
+                after.cpu_percent_since(&run.before)
+            );
+            return;
+        }
+        if t >= 1.0 {
+            if run.frames == 0 {
+                run.before = kestrel_platform::ProcessSample::now();
+            }
+            run.frames += 1;
+        }
+        // KESTREL_SCROLL_BENCH=static re-renders without moving: isolates the fixed
+        // per-frame cost from the cost of scrolling content.
+        if std::env::var("KESTREL_SCROLL_BENCH").as_deref() != Ok("static") {
+            let scroll = run.content.read(cx).scroll.clone();
+            let max = scroll.max_offset().y.as_f32().max(1.0);
+            let y = (t * 3.0).sin().abs() * max;
+            scroll.set_offset(point(px(0.), px(-y)));
+        }
+        run.content.update(cx, |_, cx| cx.notify());
+        window.on_next_frame(move |window, cx| tick(run, window, cx));
+    }
+    let run = Run {
+        content,
+        started: std::time::Instant::now(),
+        before: kestrel_platform::ProcessSample::now(),
+        frames: 0,
+    };
+    window.on_next_frame(move |window, cx| tick(run, window, cx));
 }
