@@ -483,6 +483,11 @@ fn finish_loading(loaded: Loaded, cx: &mut App) {
             let pruned = st
                 .history
                 .prune(now(), settings.retention_secs(), CONCEALED_TTL_SECS);
+            // Content-free diagnostic: lets a restart be checked from the log alone.
+            log::info!(
+                "clipboard: loaded {on_disk} clips from disk; history holds {} after merge and retention",
+                st.history.iter().count()
+            );
             let worthwhile = pending.is_some()
                 || had_ram
                 || !evicted.is_empty()
