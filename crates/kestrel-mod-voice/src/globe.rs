@@ -66,6 +66,24 @@ pub fn restore() -> Result<bool, String> {
     Ok(live)
 }
 
+/// `(current, backup)` for rendering: re-read at most every 2 s so scrolling the Voice
+/// pane never hits CFPreferences and the disk per frame (perf, 2026-12-19).
+pub fn cached() -> (Option<i64>, Option<Option<i64>>) {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    type Entry = (Instant, Option<i64>, Option<Option<i64>>);
+    static CACHE: Mutex<Option<Entry>> = Mutex::new(None);
+    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    match &*guard {
+        Some((at, cur, bak)) if at.elapsed() < Duration::from_secs(2) => (*cur, *bak),
+        _ => {
+            let (cur, bak) = (current(), backup());
+            *guard = Some((Instant::now(), cur, bak));
+            (cur, bak)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -116,3 +116,26 @@ pub fn init(mode: ThemeMode, cx: &mut App) {
     }
     Theme::install(mode, cx);
 }
+
+/// Dev aid: `KESTREL_RENDER_TIMING=1` logs how long building each view's element tree takes
+/// (the part of a frame our code controls; GPUI layout/paint come after).
+pub struct RenderTimer(Option<(&'static str, std::time::Instant)>);
+
+impl RenderTimer {
+    pub fn start(name: &'static str) -> Self {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let on = *ON.get_or_init(|| std::env::var_os("KESTREL_RENDER_TIMING").is_some());
+        Self(on.then(|| (name, std::time::Instant::now())))
+    }
+}
+
+impl Drop for RenderTimer {
+    fn drop(&mut self) {
+        if let Some((name, t)) = self.0 {
+            eprintln!(
+                "render {name}: {:.2} ms",
+                t.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+    }
+}

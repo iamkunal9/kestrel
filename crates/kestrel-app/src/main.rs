@@ -124,6 +124,7 @@ fn main() {
                     for module in ModuleRegistry::enabled(cx) {
                         module.activate(cx);
                     }
+                    kestrel_module_api::permissions::refresh_permissions(cx);
                 });
             })
             .detach();

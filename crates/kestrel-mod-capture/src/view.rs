@@ -136,7 +136,7 @@ pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
             .child(text)
     };
 
-    let screen = permissions::check(Permission::ScreenRecording);
+    let screen = kestrel_module_api::permissions::permission(Permission::ScreenRecording, cx);
 
     div()
         .w_full()

@@ -86,8 +86,13 @@ impl SettingsWindow {
         cx.observe_window_appearance(window, |_, _, cx| Theme::refresh(cx))
             .detach();
         // Permissions change in System Settings; re-check whenever we regain focus.
-        cx.observe_window_activation(window, |_, _, cx| cx.notify())
-            .detach();
+        cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                kestrel_module_api::permissions::refresh_permissions(cx);
+            }
+        })
+        .detach();
+        kestrel_module_api::permissions::refresh_permissions(cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let ticker = cx.spawn(async move |this, cx| {
@@ -482,7 +487,7 @@ impl SettingsWindow {
             );
         }
         list_group(t).children(needed.into_iter().enumerate().map(|(i, (p, who))| {
-            let state = permissions::check(p);
+            let state = kestrel_module_api::permissions::permission(p, cx);
             let granted = state == PermissionState::Granted;
             list_row(t, i == 0)
                 .child(
@@ -558,6 +563,7 @@ impl SettingsWindow {
 
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _timer = kestrel_ui::RenderTimer::start("settings");
         let t = Theme::get(cx);
         let c = t.colors;
         let sidebar = self.sidebar(&t, cx);

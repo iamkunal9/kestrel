@@ -5,6 +5,7 @@
 //! commands in unified search (and later the launcher), and items in the recent feed.
 //! Adding a module never requires editing the popover, settings window or search.
 
+pub mod permissions;
 mod settings;
 pub mod shell;
 

@@ -8,7 +8,7 @@ use gpui::{
     WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, px, size,
 };
 use kestrel_module_api::{ModuleRegistry, set_module_enabled, settings, update_settings};
-use kestrel_platform::{Permission, PermissionState, permissions};
+use kestrel_platform::{Permission, permissions};
 use kestrel_ui::components::{
     ButtonKind, Tone, badge, button, checkbox, icon, icon_tile, keycap, list_group, list_row,
     muted, section_title,
@@ -86,8 +86,13 @@ impl Onboarding {
         cx.observe_window_appearance(window, |_, _, cx| Theme::refresh(cx))
             .detach();
         // Grants happen in System Settings; re-check whenever we regain focus.
-        cx.observe_window_activation(window, |_, _, cx| cx.notify())
-            .detach();
+        cx.observe_window_activation(window, |_, window, cx| {
+            if window.is_window_active() {
+                kestrel_module_api::permissions::refresh_permissions(cx);
+            }
+        })
+        .detach();
+        kestrel_module_api::permissions::refresh_permissions(cx);
         Self
     }
 
@@ -108,7 +113,7 @@ impl Onboarding {
             );
         }
         list_group(t).children(needed.into_iter().enumerate().map(|(i, (p, who))| {
-            let granted = permissions::check(p) == PermissionState::Granted;
+            let granted = kestrel_module_api::permissions::granted(p, cx);
             list_row(t, i == 0)
                 .child(
                     div()

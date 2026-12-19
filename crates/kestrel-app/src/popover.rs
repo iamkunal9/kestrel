@@ -682,6 +682,7 @@ impl Focusable for Popover {
 
 impl Render for Popover {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _timer = kestrel_ui::RenderTimer::start("popover");
         let t = Theme::get(cx);
         let c = t.colors;
         let searching = !self.query.trim().is_empty();

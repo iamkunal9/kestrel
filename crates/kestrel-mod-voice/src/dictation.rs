@@ -291,13 +291,6 @@ pub fn suspend(cx: &mut App) {
     crate::whisper::unload();
 }
 
-/// The hold-fn tap can run with Input Monitoring (listen-only, preferred) or, failing
-/// that, Accessibility (pass-through active tap; ADR-0041).
-pub fn fn_permission_granted() -> bool {
-    permissions::check(Permission::InputMonitoring) == PermissionState::Granted
-        || permissions::check(Permission::Accessibility) == PermissionState::Granted
-}
-
 /// Run the fn event tap iff the module is on, "hold fn" is enabled and Input Monitoring
 /// or Accessibility is granted. Cheap; called on activation, settings changes and when
 /// our UI renders (the usual moment after the user granted a permission).
@@ -309,7 +302,15 @@ pub fn ensure_fn_monitor(cx: &mut App) {
         v.fn_task = None;
         return;
     }
-    if v.monitor.is_some() || !fn_permission_granted() {
+    if v.monitor.is_some() {
+        return;
+    }
+    // Called from the card's render: use the cached states (a live TCC check costs
+    // ~10 ms per frame; perf 2026-12-19). A permission refresh re-renders, which calls
+    // this again, so the monitor still starts as soon as access is granted.
+    let permitted = kestrel_module_api::permissions::granted(Permission::InputMonitoring, cx)
+        || kestrel_module_api::permissions::granted(Permission::Accessibility, cx);
+    if !permitted {
         return;
     }
     let (tx, rx) = async_channel::unbounded();

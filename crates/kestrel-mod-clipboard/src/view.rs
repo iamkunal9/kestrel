@@ -10,7 +10,7 @@ use gpui::{
 };
 use kestrel_module_api::shell;
 use kestrel_platform::clipboard::Access;
-use kestrel_platform::{Permission, PermissionState, permissions};
+use kestrel_platform::{Permission, permissions};
 use kestrel_ui::components::{
     ButtonKind, Tone, badge, button, card, checkbox, icon_tile, keycap, list_group, list_row,
     muted, pane_header, section_title,
@@ -421,7 +421,7 @@ pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
             )
     }));
 
-    let ax = permissions::check(Permission::Accessibility) == PermissionState::Granted;
+    let ax = kestrel_module_api::permissions::granted(Permission::Accessibility, cx);
     let (access_ok, access_text) = match o.access {
         Access::AlwaysAllow => (true, "Allowed".to_owned()),
         Access::Unsupported => (true, "No pasteboard prompt on this macOS".to_owned()),

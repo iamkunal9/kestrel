@@ -408,7 +408,8 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
     }
     // `None` while the background check runs: show the card as available meanwhile.
     let apple = dictation::speech_engine(cx);
-    let fn_ok = dictation::fn_permission_granted();
+    let fn_ok = kestrel_module_api::permissions::granted(Permission::InputMonitoring, cx)
+        || kestrel_module_api::permissions::granted(Permission::Accessibility, cx);
     let pane_note = cx.try_global::<PaneNote>().and_then(|n| n.0.clone());
     let last_error = cx
         .try_global::<dictation::Voice>()
@@ -525,8 +526,7 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
             .child(model_action(&t, spec, &s, cx))
     }));
 
-    let globe_now = globe::current();
-    let globe_backup = globe::backup();
+    let (globe_now, globe_backup) = globe::cached();
     let globe_row = list_row(&t, true)
         .child(
             div()
