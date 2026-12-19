@@ -105,6 +105,10 @@ fn open_overlay(d: DisplayGeometry, img: CapturedImage, focused: bool, cx: &mut 
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
+        // Selection drags must not drop to 30 fps on the inactive displays or in Low
+        // Power Mode; the overlay only draws on input (ADR-0051).
+        inactive_frame_interval: None,
+        low_power_frame_interval: None,
         ..Default::default()
     };
     let opening = cx.open_window(options, move |window, cx| {
@@ -309,6 +313,7 @@ fn dev_auto_select(cx: &mut Context<Overlay>) {
 
 impl Render for Overlay {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _timer = kestrel_ui::RenderTimer::start("capture-overlay");
         // Weak: element closures can outlive the view (GPUI keeps the last frame), and
         // must not keep a full-screen bitmap alive after close.
         let image = self.image.as_ref().map(Arc::downgrade);

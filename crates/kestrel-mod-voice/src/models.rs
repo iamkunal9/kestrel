@@ -52,6 +52,8 @@ const IDLE: Duration = Duration::from_secs(30);
 /// Failed attempts per chunk (without progress) before giving up.
 const RETRIES: u32 = 3;
 const BACKOFF: Duration = Duration::from_secs(2);
+/// `.part` write buffer: a few hundred writes per 16 MB chunk instead of thousands.
+const WRITE_BUFFER: usize = 256 * 1024;
 
 pub fn spec(id: &str) -> Option<&'static ModelSpec> {
     CATALOG.iter().find(|m| m.id == id)
@@ -278,12 +280,21 @@ fn download_to(
             failures = 0; // a new chunk gets its own retries
         }
         last_range = Some(range);
-        let mut f = std::fs::OpenOptions::new()
+        let f = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(&part)
             .map_err(|e| e.to_string())?;
-        match fetch_chunk(transport, &url, range, spec.bytes, &mut f, state) {
+        // NSURLSession hands over ~16–64 KB pieces: batch them into fewer writes.
+        let mut f = std::io::BufWriter::with_capacity(WRITE_BUFFER, f);
+        let attempt = fetch_chunk(transport, &url, range, spec.bytes, &mut f, state);
+        // Flush before the next pass reads the `.part` length (and keep the bytes of a
+        // cancelled or failed chunk for resume).
+        if let Err(e) = std::io::Write::flush(&mut f) {
+            return Err(format!("writing the model failed: {e}"));
+        }
+        drop(f);
+        match attempt {
             Attempt::Progress(_) => {}
             Attempt::Fatal(e) => return Err(e),
             Attempt::Retry(e) => {

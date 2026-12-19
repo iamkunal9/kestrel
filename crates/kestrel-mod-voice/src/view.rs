@@ -34,7 +34,6 @@ fn shortcut_label(cx: &App) -> String {
 }
 
 pub fn card_view(_window: &mut Window, cx: &mut App) -> AnyElement {
-    dictation::ensure_fn_monitor(cx);
     let t = Theme::get(cx);
     let c = t.colors;
     let s = voice_settings(cx);
@@ -208,8 +207,9 @@ fn keychain_op(
     .detach();
 }
 
-/// The settings window the pane last rendered in: a new window re-reads the Keychain.
-struct PaneWindow(WindowId);
+/// The settings window the pane last rendered in and when: a new window re-reads the
+/// Keychain; a reopened pane re-reads model files and the Globe key off the main thread.
+struct PaneWindow(WindowId, std::time::Instant);
 impl Global for PaneWindow {}
 
 fn engine_card(
@@ -271,7 +271,7 @@ fn check_row(
         .when(enabled, |d| {
             d.cursor_pointer().on_click(move |_, _, cx| {
                 set_voice_settings(cx, &toggle);
-                dictation::ensure_fn_monitor(cx);
+                dictation::retry_fn_monitor(cx);
             })
         })
         .child(
@@ -343,7 +343,8 @@ fn model_action(
         }
         DownloadView::None => {}
     }
-    if models::installed(spec) {
+    let disk = dictation::model_disk(spec.id, cx);
+    if disk.installed {
         let active = s.whisper_model == spec.id;
         return div()
             .flex()
@@ -360,16 +361,12 @@ fn model_action(
             })
             .child(badge(t, "Installed", Tone::Neutral))
             .child(
-                button(t, id("delete"), "Delete", ButtonKind::Secondary).on_click(
-                    move |_, _, cx| {
-                        models::delete(spec);
-                        cx.refresh_windows();
-                    },
-                ),
+                button(t, id("delete"), "Delete", ButtonKind::Secondary)
+                    .on_click(move |_, _, cx| dictation::delete_model(spec, cx)),
             )
             .into_any_element();
     }
-    let label = if models::partial_bytes(spec) > 0 {
+    let label = if disk.partial > 0 {
         "Resume"
     } else {
         "Download"
@@ -384,28 +381,41 @@ fn para(el: impl IntoElement) -> gpui::Div {
     div().flex().child(div().flex_1().w(px(0.)).child(el))
 }
 
-fn models_dir_label() -> String {
-    let dir = models::dir().display().to_string();
-    match std::env::var("HOME") {
-        Ok(home) if dir.starts_with(&home) => format!("~{}", &dir[home.len()..]),
-        _ => dir,
-    }
+/// Computed once: `$HOME` and the data dir do not change while running.
+fn models_dir_label() -> SharedString {
+    static LABEL: std::sync::OnceLock<SharedString> = std::sync::OnceLock::new();
+    LABEL
+        .get_or_init(|| {
+            let dir = models::dir().display().to_string();
+            match std::env::var("HOME") {
+                Ok(home) if dir.starts_with(&home) => format!("~{}", &dir[home.len()..]),
+                _ => dir,
+            }
+            .into()
+        })
+        .clone()
 }
 
+/// The pane counts as (re)opened when it renders in a new settings window or after not
+/// rendering for longer than the shell's 2 s telemetry tick.
+const PANE_GAP: std::time::Duration = std::time::Duration::from_secs(3);
+
 pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
-    dictation::ensure_fn_monitor(cx);
     let t = Theme::get(cx);
     let c = t.colors;
     let s = voice_settings(cx);
     let window_id = window.window_handle().window_id();
-    if cx
-        .try_global::<PaneWindow>()
-        .is_none_or(|w| w.0 != window_id)
-    {
-        cx.set_global(PaneWindow(window_id));
+    let now = std::time::Instant::now();
+    let seen = cx.try_global::<PaneWindow>().map(|w| (w.0, w.1));
+    if seen.is_none_or(|(w, _)| w != window_id) {
         dictation::refresh_key(cx);
         dictation::refresh_speech(cx);
     }
+    if seen.is_none_or(|(w, at)| w != window_id || now - at > PANE_GAP) {
+        // Background work; the results re-render the pane.
+        dictation::refresh_disk(cx);
+    }
+    cx.set_global(PaneWindow(window_id, now));
     // `None` while the background check runs: show the card as available meanwhile.
     let apple = dictation::speech_engine(cx);
     let fn_ok = kestrel_module_api::permissions::granted(Permission::InputMonitoring, cx)
@@ -526,7 +536,7 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
             .child(model_action(&t, spec, &s, cx))
     }));
 
-    let (globe_now, globe_backup) = globe::cached();
+    let (globe_now, globe_backup) = globe::cached().unwrap_or((None, None));
     let globe_row = list_row(&t, true)
         .child(
             div()

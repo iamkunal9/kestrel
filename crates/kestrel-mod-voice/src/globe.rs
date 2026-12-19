@@ -54,7 +54,9 @@ pub fn set_do_nothing() -> Result<bool, String> {
     if read_backup(&path).is_none() {
         write_backup(&path, current()).map_err(|e| format!("saving backup: {e}"))?;
     }
-    Ok(voice::set_fn_usage(Some(DO_NOTHING)))
+    let live = voice::set_fn_usage(Some(DO_NOTHING));
+    refresh();
+    Ok(live)
 }
 
 /// Put the original action back and forget the backup.
@@ -63,25 +65,23 @@ pub fn restore() -> Result<bool, String> {
     let original = read_backup(&path).ok_or("no saved Globe key setting")?;
     let live = voice::set_fn_usage(original);
     let _ = std::fs::remove_file(path);
+    refresh();
     Ok(live)
 }
 
-/// `(current, backup)` for rendering: re-read at most every 2 s so scrolling the Voice
-/// pane never hits CFPreferences and the disk per frame (perf, 2026-12-19).
-pub fn cached() -> (Option<i64>, Option<Option<i64>>) {
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
-    type Entry = (Instant, Option<i64>, Option<Option<i64>>);
-    static CACHE: Mutex<Option<Entry>> = Mutex::new(None);
-    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    match &*guard {
-        Some((at, cur, bak)) if at.elapsed() < Duration::from_secs(2) => (*cur, *bak),
-        _ => {
-            let (cur, bak) = (current(), backup());
-            *guard = Some((Instant::now(), cur, bak));
-            (cur, bak)
-        }
-    }
+type State = (Option<i64>, Option<Option<i64>>);
+static CACHE: std::sync::Mutex<Option<State>> = std::sync::Mutex::new(None);
+
+/// `(current, backup)` for rendering, without I/O: `None` until the first `refresh`.
+/// Refreshed after every set/restore and when the Voice pane opens (ADR-0050).
+pub fn cached() -> Option<State> {
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Re-read CFPreferences and the backup file into the cache (any thread).
+pub fn refresh() {
+    let state = (current(), backup());
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some(state);
 }
 
 #[cfg(test)]

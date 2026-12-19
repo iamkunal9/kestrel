@@ -13,14 +13,15 @@
 //! same content sits in a black capsule under the menu bar. A camera "pill" (gap narrower
 //! than 3× its height) gets a full capsule around it.
 //!
-//! Window lifetime = dictation; redraws ≤ 20 fps only while open.
+//! Window lifetime = dictation. While listening or transcribing it redraws from the
+//! display link at ≤ 30 fps (skipping frames); notices never redraw (ADR-0050).
 
-use crate::dictation::{self, HudPhase};
+use crate::dictation::{self, HudPhase, HudSnapshot};
 use gpui::{
     App, AppContext, Bounds, Context, DisplayId, Hsla, InteractiveElement, IntoElement,
     ParentElement, PathBuilder, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
-    Task, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions, canvas, div,
-    point, px, size,
+    Task, WeakEntity, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    canvas, div, point, px, size,
 };
 use kestrel_platform::{DisplayGeometry, OverlayLevel};
 use kestrel_ui::components::icon;
@@ -29,8 +30,9 @@ use kestrel_ui::{Palette, Typography};
 use std::time::{Duration, Instant};
 
 pub const BARS: usize = 5;
-/// ~20 fps redraw while listening/transcribing.
-const FRAME: Duration = Duration::from_millis(50);
+/// Minimum time between live redraws: ~30 fps on 60 and 120 Hz displays (a frame that
+/// arrives a little early still draws, so 60 Hz lands on every second vsync).
+const FRAME: Duration = Duration::from_millis(30);
 
 /// Geometry of the HUD, all derived from the notch (or menu-bar) height `h`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -162,33 +164,47 @@ pub struct Hud {
     notice: Option<SharedString>,
     retry: bool,
     opened: Instant,
-    _ticker: Option<Task<()>>,
+    /// When the live HUD last rendered (frame skipping).
+    drawn: Instant,
+    /// What the last frame showed; a frame that would look the same is skipped.
+    shown: Option<Look>,
+    /// A `next_frame` callback is pending: extra renders (e.g. `refresh_windows`) must
+    /// not start a second chain.
+    waiting: bool,
+}
+
+/// What a live frame looks like: phase, mic state and bar heights in whole points.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Look {
+    phase: HudPhase,
+    live: bool,
+    bars: [u8; BARS],
+}
+
+impl Look {
+    fn of(snap: &HudSnapshot, l: &HudLayout) -> Self {
+        Self {
+            phase: snap.phase,
+            live: snap.live,
+            bars: snap.levels.map(|lvl| bar_height(lvl, l).round() as u8),
+        }
+    }
+}
+
+fn bar_height(level: f32, l: &HudLayout) -> f32 {
+    l.bar_width + (l.bar_max - l.bar_width) * level.clamp(0.0, 1.0)
 }
 
 impl Hud {
-    fn new(
-        frame: HudFrame,
-        notice: Option<SharedString>,
-        retry: bool,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        // Notices are static; the live HUD redraws until its window is removed.
-        let ticker = notice.is_none().then(|| {
-            cx.spawn(async move |this, cx| {
-                loop {
-                    cx.background_executor().timer(FRAME).await;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
-                        break;
-                    }
-                }
-            })
-        });
+    fn new(frame: HudFrame, notice: Option<SharedString>, retry: bool) -> Self {
         Self {
             frame,
             notice,
             retry,
             opened: Instant::now(),
-            _ticker: ticker,
+            drawn: Instant::now(),
+            shown: None,
+            waiting: false,
         }
     }
 
@@ -231,6 +247,10 @@ pub fn open(
         is_movable: false,
         is_resizable: false,
         is_minimizable: false,
+        // The HUD is never active, which would cap its entry animation at 30 fps;
+        // live redraws pace themselves (`next_frame`, ADR-0050/0051).
+        inactive_frame_interval: None,
+        low_power_frame_interval: None,
         ..Default::default()
     };
     let opening = cx.open_window(options, move |window, cx| {
@@ -240,7 +260,7 @@ pub fn open(
                 kestrel_platform::voice::set_overlay_clickable(view, true);
             }
         }
-        cx.new(|cx| Hud::new(f, notice, retry, cx))
+        cx.new(|_| Hud::new(f, notice, retry))
     });
     Some(cx.spawn(async move |_| opening.await.map(Into::into)))
 }
@@ -282,6 +302,7 @@ fn silhouette(
 
 impl Render for Hud {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _timer = kestrel_ui::RenderTimer::start("voice-hud");
         let ink = ink();
         let f = self.frame;
         let l = f.layout;
@@ -318,10 +339,16 @@ impl Render for Hud {
         }
 
         let grow = self.grow();
-        if grow < 1.0 {
-            window.request_animation_frame();
-        }
         let snap = dictation::hud_snapshot(cx);
+        self.drawn = Instant::now();
+        self.shown = Some(Look::of(&snap, &l));
+        if grow < 1.0 {
+            // The entry animation runs at the display's full rate.
+            window.request_animation_frame();
+        } else if snap.phase != HudPhase::Idle && !self.waiting {
+            self.waiting = true;
+            next_frame(cx.entity().downgrade(), window);
+        }
         let live = snap.phase == HudPhase::Listening && snap.live;
         let bar_color = if live { ink.tertiary } else { ink.outline };
 
@@ -344,7 +371,7 @@ impl Render for Hud {
             .items_center()
             .gap(px(l.bar_gap))
             .children(snap.levels.iter().map(|lvl| {
-                let bh = l.bar_width + (l.bar_max - l.bar_width) * lvl.clamp(0.0, 1.0);
+                let bh = bar_height(*lvl, &l);
                 div()
                     .w(px(l.bar_width))
                     .h(px(bh))
@@ -408,6 +435,29 @@ impl Render for Hud {
             .child(wing_box(rx).opacity(content_alpha).child(bars))
             .into_any_element()
     }
+}
+
+/// Redraw on a later display-link frame, skipping frames until `FRAME` has passed and
+/// the HUD would look different (levels arrive at 20 Hz; quiet input barely moves the
+/// bars). No timer: the display link only runs while a frame is pending and stops with
+/// the HUD.
+fn next_frame(hud: WeakEntity<Hud>, window: &Window) {
+    window.on_next_frame(move |window, cx| {
+        let snap = dictation::hud_snapshot(cx);
+        let Ok(due) = hud.read_with(cx, |h, _| {
+            h.drawn.elapsed() >= FRAME && h.shown != Some(Look::of(&snap, &h.frame.layout))
+        }) else {
+            return;
+        };
+        if due {
+            let _ = hud.update(cx, |h, cx| {
+                h.waiting = false;
+                cx.notify();
+            });
+        } else {
+            next_frame(hud, window);
+        }
+    });
 }
 
 /// `when` without importing FluentBuilder into every call site above.

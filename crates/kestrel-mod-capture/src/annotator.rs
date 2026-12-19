@@ -67,6 +67,10 @@ pub fn open(img: CapturedImage, _origin: Option<Origin>, saved: Option<Saved>, c
         focus: true,
         show: true,
         is_resizable: true,
+        // Drawing must not drop to 30 fps in Low Power Mode or while another app is
+        // frontmost; the annotator only draws on input (ADR-0051).
+        inactive_frame_interval: None,
+        low_power_frame_interval: None,
         ..Default::default()
     };
     let fresh = saved.is_none();
@@ -98,6 +102,10 @@ pub struct Annotator {
     tool: Tool,
     image: Option<Arc<RenderImage>>,
     render_key: Vec<PixelRect>,
+    /// Ops in effect for painting, rebuilt only when the doc's generation changes
+    /// (renders run on every mouse move while dragging).
+    ops: Rc<[Op]>,
+    ops_gen: Option<u64>,
     /// Drag in image pixels.
     drag: Option<((f32, f32), (f32, f32))>,
     /// Canvas bounds and points-per-pixel from the last paint.
@@ -129,6 +137,8 @@ impl Annotator {
             tool: Tool::Arrow,
             image,
             render_key: Vec::new(),
+            ops: Rc::from([]),
+            ops_gen: None,
             drag: None,
             canvas: Rc::new(Cell::new(None)),
             saved,
@@ -311,11 +321,19 @@ impl Annotator {
         // Free the pixels now rather than whenever GPUI releases the view.
         self.doc = Doc::new(CapturedImage::new(0, 0, 1., Vec::new()));
         self.render_key.clear();
+        self.ops = Rc::from([]);
+        self.ops_gen = None;
         window.remove_window();
     }
 
     /// Re-render the bitmap only when the set of redactions changed.
     fn sync_image(&mut self, window: &mut Window) {
+        let generation = Some(self.doc.generation());
+        if self.ops_gen == generation && self.image.is_some() {
+            return;
+        }
+        self.ops = self.doc.ops().into();
+        self.ops_gen = generation;
         let key = self.doc.redaction_key();
         if self.doc.base.width == 0 || (key == self.render_key && self.image.is_some()) {
             return;
@@ -453,6 +471,7 @@ fn tool_button(
 
 impl Render for Annotator {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _timer = kestrel_ui::RenderTimer::start("annotator");
         self.sync_image(window);
         let t = Theme::get(cx);
         let c = t.colors;
@@ -474,7 +493,7 @@ impl Render for Annotator {
         // Weak: element closures can outlive the view (GPUI keeps the last frame), and
         // must not keep a full-screen bitmap alive after close.
         let image = self.image.as_ref().map(Arc::downgrade);
-        let ops: Vec<Op> = self.doc.ops().to_vec();
+        let ops = self.ops.clone();
         let preview = self.drag.and_then(|(a, b)| {
             Op::from_drag(
                 self.tool,
@@ -545,7 +564,7 @@ impl Render for Annotator {
                         }
                         _ => {}
                     };
-                    for op in &ops {
+                    for op in ops.iter() {
                         draw(window, op, false);
                     }
                     if let Some(op) = &preview {

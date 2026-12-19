@@ -11,9 +11,11 @@ mod view;
 
 pub use triggers::{AppSet, BatteryGuard, Download, DownloadWatch, Transition, is_cli, path_size};
 
-use gpui::{AnyElement, App, Global, Task, Window};
+use gpui::{AnyElement, App, AppContext, Global, Priority, Task, Window};
 use kestrel_module_api::{Command, Module, settings, update_settings};
-use kestrel_platform::{AppEvent, AppWatch, AwakeAssertion, AwakeMode, PowerSourceWatch};
+use kestrel_platform::{
+    AppEvent, AppWatch, AwakeAssertion, AwakeMode, BatteryReading, PowerSourceWatch,
+};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
@@ -267,6 +269,9 @@ struct AwakeState {
     app_trigger: Option<AppTrigger>,
     /// Shown in the settings pane: errors and why the last session ended.
     notice: Option<String>,
+    /// Last battery reading for rendering (`None` until read): refreshed off the main
+    /// thread when the pane opens and on every power-source event (ADR-0050).
+    battery: Option<Option<BatteryReading>>,
 }
 
 impl Global for AwakeState {}
@@ -384,7 +389,11 @@ fn battery_guard(
         .ok()?;
     tasks.push(cx.spawn(async move |cx| {
         while rx.recv().await.is_ok() {
-            let Some(b) = kestrel_platform::battery() else {
+            let reading = cx
+                .background_spawn(async { kestrel_platform::battery() })
+                .await;
+            cx.update(|cx| set_battery(reading, cx));
+            let Some(b) = reading else {
                 continue;
             };
             if guard.observe(b.on_battery, b.percent) {
@@ -402,7 +411,12 @@ fn watch_download(path: PathBuf, cx: &mut App) -> Task<()> {
     cx.spawn(async move |cx| {
         let mut w = DownloadWatch::new(DOWNLOAD_STALL, Instant::now());
         loop {
-            let size = path_size(&path);
+            // A folder walk (up to thousands of entries) must not stall the UI.
+            let p = path.clone();
+            let size = cx
+                .background_executor()
+                .spawn_with_priority(Priority::Low, async move { path_size(&p) })
+                .await;
             let why = match w.observe(size, Instant::now()) {
                 Download::Active => None,
                 Download::Stalled => Some("Ended: download stopped growing"),
@@ -534,7 +548,13 @@ fn sync_app_trigger(cx: &mut App) {
         tasks.push(cx.spawn(async move |cx| {
             loop {
                 cx.background_executor().timer(CLI_SCAN).await;
-                let names = kestrel_platform::files::process_names();
+                // proc_listallpids + a name per pid: off the main thread.
+                let names = cx
+                    .background_executor()
+                    .spawn_with_priority(Priority::Low, async {
+                        kestrel_platform::files::process_names()
+                    })
+                    .await;
                 cx.update(|cx| {
                     with_trigger(cx, |set| set.processes(names.iter().map(String::as_str)))
                 });
@@ -546,6 +566,7 @@ fn sync_app_trigger(cx: &mut App) {
         running.extend(kestrel_platform::files::process_names());
     }
     let first = set.reset(running.iter().map(String::as_str));
+    warm_display_names(prefs.watched_apps.clone(), cx);
     cx.default_global::<AwakeState>().app_trigger = Some(AppTrigger {
         set,
         _watch: watch,
@@ -561,13 +582,80 @@ pub fn app_trigger_state(cx: &App) -> Option<Option<String>> {
     Some(t.set.active().map(str::to_owned))
 }
 
-/// "Xcode" for `com.apple.dt.Xcode`; CLI names as-is.
+type NameCache = std::sync::Mutex<Option<std::collections::HashMap<String, String>>>;
+/// Bundle id → display name. A Launch Services lookup costs up to ~3 ms cold and the
+/// name is read on every render of the card, pane and status text (ADR-0050).
+static NAMES: NameCache = std::sync::Mutex::new(None);
+
+fn lookup_name(entry: &str) -> String {
+    kestrel_platform::files::app_name(entry)
+        .unwrap_or_else(|| entry.rsplit('.').next().unwrap_or(entry).to_owned())
+}
+
+/// "Xcode" for `com.apple.dt.Xcode`; CLI names as-is. Cached per process.
 pub fn display_name(entry: &str) -> String {
     if is_cli(entry) {
         return entry.to_owned();
     }
-    kestrel_platform::files::app_name(entry)
-        .unwrap_or_else(|| entry.rsplit('.').next().unwrap_or(entry).to_owned())
+    let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
+    names
+        .get_or_insert_default()
+        .entry(entry.to_owned())
+        .or_insert_with(|| lookup_name(entry))
+        .clone()
+}
+
+/// Resolve watched apps' names off the main thread so renders hit the cache.
+fn warm_display_names(entries: Vec<String>, cx: &mut App) {
+    cx.background_executor()
+        .spawn_with_priority(Priority::Low, async move {
+            for e in entries.iter().filter(|e| !is_cli(e)) {
+                let cached = NAMES
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .as_ref()
+                    .is_some_and(|m| m.contains_key(e));
+                if !cached {
+                    let name = lookup_name(e);
+                    NAMES
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .get_or_insert_default()
+                        .insert(e.clone(), name);
+                }
+            }
+        })
+        .detach();
+}
+
+/// Cached battery reading for rendering: `None` = not read yet, `Some(None)` = no battery.
+pub fn battery_for_ui(cx: &App) -> Option<Option<BatteryReading>> {
+    cx.try_global::<AwakeState>().and_then(|s| s.battery)
+}
+
+fn set_battery(reading: Option<BatteryReading>, cx: &mut App) {
+    let state = cx.default_global::<AwakeState>();
+    if state.battery != Some(reading) {
+        state.battery = Some(reading);
+        cx.refresh_windows();
+    }
+}
+
+/// Read the battery off the main thread and re-render if it changed (pane open).
+pub fn refresh_battery(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let reading = cx
+            .background_spawn(async { kestrel_platform::battery() })
+            .await;
+        cx.update(|cx| set_battery(reading, cx));
+    })
+    .detach();
+}
+
+/// The settings pane opened: refresh what it shows from the OS, off the main thread.
+pub(crate) fn pane_opened(cx: &mut App) {
+    refresh_battery(cx);
+    warm_display_names(awake_settings(cx).watched_apps, cx);
 }
 
 /// Pick an `.app` and add its bundle id to the watched list (arming the trigger).
@@ -646,6 +734,7 @@ impl Module for AwakeModule {
 
     fn activate(&self, cx: &mut App) {
         sync_app_trigger(cx);
+        refresh_battery(cx);
     }
 
     fn suspend(&self, cx: &mut App) {
