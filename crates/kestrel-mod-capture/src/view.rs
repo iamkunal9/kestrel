@@ -311,7 +311,26 @@ pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
                     Some("Vision OCR runs in a short-lived helper process"),
                     s.auto_blur,
                     |s| s.auto_blur = !s.auto_blur,
-                )),
+                ))
+                .child(
+                    list_row(&t, false)
+                        .child(muted(
+                            &t,
+                            format!(
+                                "{} recent shots · files in Kestrel's folder are deleted",
+                                crate::store::count(cx)
+                            ),
+                        ))
+                        .child(
+                            button(
+                                &t,
+                                "capture-clear",
+                                "Clear Recent Shots",
+                                ButtonKind::Secondary,
+                            )
+                            .on_click(|_, _, cx| crate::store::clear(cx)),
+                        ),
+                ),
         )
         .child(section_title(&t, "Permission"))
         .child(

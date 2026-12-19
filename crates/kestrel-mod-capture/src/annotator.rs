@@ -148,7 +148,7 @@ impl Annotator {
             _tasks: Vec::new(),
         };
         // QA hook: sample annotations, since synthetic mouse input needs Accessibility.
-        if std::env::var_os("KESTREL_CAPTURE_DEMO").is_some() {
+        if crate::DEV_HOOKS && std::env::var_os("KESTREL_CAPTURE_DEMO").is_some() {
             let (w, h) = (this.doc.base.width as f32, this.doc.base.height as f32);
             this.doc
                 .push(Op::Box(Rect::new(w * 0.05, h * 0.1, w * 0.5, h * 0.25)));
@@ -160,6 +160,7 @@ impl Annotator {
         // QA hook: close by itself after N seconds (footprint-after-close measurements).
         if let Some(secs) = std::env::var("KESTREL_CAPTURE_AUTOCLOSE")
             .ok()
+            .filter(|_| crate::DEV_HOOKS)
             .and_then(|v| v.parse::<u64>().ok())
         {
             let t = cx.spawn_in(window, async move |this, cx| {
@@ -678,6 +679,13 @@ impl Render for Annotator {
         div()
             .id("annotator")
             .track_focus(&self.focus)
+            // ⌘W (as Esc) and ⌘Q/⌘, from the app's window bindings.
+            .key_context(kestrel_ui::actions::CONTEXT)
+            .on_action(
+                cx.listener(|this, _: &kestrel_ui::actions::CloseWindow, window, cx| {
+                    this.close(window, cx)
+                }),
+            )
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
             .flex()

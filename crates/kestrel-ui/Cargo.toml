@@ -6,6 +6,10 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# `KESTREL_RENDER_TIMING` in release builds (always on in debug; ADR-0061).
+dev-hooks = []
+
 [dependencies]
 gpui.workspace = true
 anyhow.workspace = true

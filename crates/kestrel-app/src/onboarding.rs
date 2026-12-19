@@ -87,6 +87,8 @@ pub struct Onboarding {
     /// "Launch Kestrel at login" choice, applied when the window is dismissed. On by
     /// default: a menu-bar utility is expected to be there after a restart (ADR-0055).
     launch_at_login: bool,
+    /// Focused so ⌘W/⌘Q/⌘, reach the window (window_keys).
+    focus: gpui::FocusHandle,
 }
 
 impl Onboarding {
@@ -101,8 +103,11 @@ impl Onboarding {
         })
         .detach();
         kestrel_module_api::permissions::refresh_permissions(cx);
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
         Self {
             launch_at_login: true,
+            focus,
         }
     }
 
@@ -215,6 +220,15 @@ impl Render for Onboarding {
             );
 
         div()
+            .track_focus(&self.focus)
+            .key_context(kestrel_ui::actions::CONTEXT)
+            // ⌘W counts as "Get Started": the launch-at-login choice is applied.
+            .on_action(cx.listener(
+                move |this, _: &kestrel_ui::actions::CloseWindow, window, cx| {
+                    this.apply(bundled, cx);
+                    window.remove_window();
+                },
+            ))
             .size_full()
             .flex()
             .flex_col()

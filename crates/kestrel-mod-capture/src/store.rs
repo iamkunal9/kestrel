@@ -55,10 +55,25 @@ impl Shot {
             icon: "image",
             title: self.title(),
             subtitle: self.subtitle(),
-            at: SystemTime::UNIX_EPOCH + Duration::from_secs(self.at),
+            // Checked: a damaged `shots.json` must not overflow `SystemTime` (which
+            // aborts under `panic = "abort"`). `load` already drops such rows.
+            at: time_of(self.at).unwrap_or(SystemTime::UNIX_EPOCH),
             pinned: false,
         }
     }
+}
+
+/// `at` as a `SystemTime`, or `None` if it does not fit.
+fn time_of(secs: u64) -> Option<SystemTime> {
+    SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(secs))
+}
+
+/// A row from `shots.json` is usable only if its timestamp fits in `SystemTime` and is
+/// not absurdly far in the future (a day of clock skew is tolerated), and it has a path.
+fn plausible(shot: &Shot, now: u64) -> bool {
+    time_of(shot.at).is_some()
+        && shot.at <= now.saturating_add(86_400)
+        && !shot.path.as_os_str().is_empty()
 }
 
 #[derive(Default)]
@@ -76,10 +91,21 @@ fn file() -> PathBuf {
 }
 
 fn load(path: &Path) -> Vec<Shot> {
-    std::fs::read(path)
+    let shots: Vec<Shot> = std::fs::read(path)
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let now = now_secs();
+    let before = shots.len();
+    let shots: Vec<Shot> = shots.into_iter().filter(|s| plausible(s, now)).collect();
+    if shots.len() != before {
+        log::warn!(
+            "{}: dropped {} entries with an invalid timestamp or path",
+            path.display(),
+            before - shots.len()
+        );
+    }
+    shots
 }
 
 fn save(path: &Path, shots: &[Shot]) {
@@ -112,22 +138,104 @@ pub fn init(cx: &mut App) {
             let s = cx.default_global::<ShotStore>();
             // Shots saved while loading win over the file's copy.
             let fresh = std::mem::take(&mut s.shots);
-            s.shots = merge(shots, fresh);
+            let (shots, evicted) = merge(shots, fresh);
+            s.shots = shots;
             s.loaded = true;
+            if !evicted.is_empty() {
+                save(&file(), &s.shots);
+            }
+            delete_owned_files(evicted, cx);
             cx.refresh_windows();
         });
     })
     .detach();
 }
 
-fn merge(mut old: Vec<Shot>, fresh: Vec<Shot>) -> Vec<Shot> {
+/// Add `fresh` (replacing same key or path), keep the newest [`KEEP`]. Returns the kept
+/// list and the evicted entries.
+fn merge(mut old: Vec<Shot>, fresh: Vec<Shot>) -> (Vec<Shot>, Vec<Shot>) {
     for shot in fresh {
         old.retain(|x| x.key != shot.key && x.path != shot.path);
         old.push(shot);
     }
     let overflow = old.len().saturating_sub(KEEP);
-    old.drain(..overflow);
-    old
+    let evicted = old.drain(..overflow).collect();
+    (old, evicted)
+}
+
+/// Kestrel's own recent-shots folder (used when "save to folder" is off).
+pub fn owned_dir() -> PathBuf {
+    kestrel_platform::data_dir().join("Shots")
+}
+
+/// Whether `path` is a screenshot Kestrel wrote into `owned` (its private folder): a
+/// direct child named like `file_name` produces. Paths in user-chosen folders, or that
+/// merely appear in (editable) `shots.json`, are never deleted.
+fn is_owned_file(path: &Path, owned: &Path) -> bool {
+    let named_ours = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.starts_with("Kestrel ") && (n.ends_with(".png") || n.ends_with(".jpg")));
+    named_ours
+        && !path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        && path.parent() == Some(owned)
+}
+
+/// Delete evicted shots' files that live in Kestrel's own folder (off the main thread).
+/// Without this, private shots past the 50 kept would stay on disk, unreachable.
+fn delete_owned_files(evicted: Vec<Shot>, cx: &App) {
+    let owned = owned_dir();
+    let paths: Vec<PathBuf> = evicted
+        .into_iter()
+        .map(|s| s.path)
+        .filter(|p| is_owned_file(p, &owned))
+        .collect();
+    if paths.is_empty() {
+        return;
+    }
+    cx.background_executor()
+        .spawn(async move {
+            for p in paths {
+                if let Err(e) = std::fs::remove_file(&p)
+                    && e.kind() != std::io::ErrorKind::NotFound
+                {
+                    log::warn!("removing evicted shot: {e}");
+                }
+            }
+        })
+        .detach();
+}
+
+/// Forget every recent shot and delete the files in Kestrel's own folder (Settings ›
+/// Screenshots › Clear recent shots). Files saved to a user-chosen folder are kept.
+pub fn clear(cx: &mut App) {
+    let s = cx.default_global::<ShotStore>();
+    let shots = std::mem::take(&mut s.shots);
+    save(&file(), &s.shots);
+    delete_owned_files(shots, cx);
+    // Also files left behind by earlier versions, which never deleted evicted shots.
+    let owned = owned_dir();
+    cx.background_executor()
+        .spawn(async move {
+            let Ok(entries) = std::fs::read_dir(&owned) else {
+                return;
+            };
+            for e in entries.flatten() {
+                let p = e.path();
+                if is_owned_file(&p, &owned) {
+                    let _ = std::fs::remove_file(&p);
+                }
+            }
+        })
+        .detach();
+    cx.refresh_windows();
+}
+
+/// Number of recent shots (for the Clear button's state).
+pub fn count(cx: &App) -> usize {
+    cx.try_global::<ShotStore>().map_or(0, |s| s.shots.len())
 }
 
 /// Newest first, from memory only.
@@ -148,10 +256,12 @@ pub fn get(key: u64, cx: &App) -> Option<Shot> {
 /// Insert or replace (same key) and persist.
 pub fn upsert(shot: Shot, cx: &mut App) {
     let s = cx.default_global::<ShotStore>();
-    s.shots = merge(std::mem::take(&mut s.shots), vec![shot]);
+    let (shots, evicted) = merge(std::mem::take(&mut s.shots), vec![shot]);
+    s.shots = shots;
     if s.loaded {
         save(&file(), &s.shots);
     }
+    delete_owned_files(evicted, cx);
     cx.refresh_windows();
 }
 
@@ -311,8 +421,71 @@ mod tests {
             annotated: false,
             at: 0,
         };
-        let merged = merge(vec![shot(1, "/a"), shot(2, "/b")], vec![shot(3, "/a")]);
+        let (merged, evicted) = merge(vec![shot(1, "/a"), shot(2, "/b")], vec![shot(3, "/a")]);
         assert_eq!(merged.iter().map(|s| s.key).collect::<Vec<_>>(), [2, 3]);
+        assert!(evicted.is_empty());
+        let old: Vec<Shot> = (0..KEEP as u64)
+            .map(|k| shot(k, &format!("/{k}")))
+            .collect();
+        let (merged, evicted) = merge(old, vec![shot(99, "/new")]);
+        assert_eq!(merged.len(), KEEP);
+        assert_eq!(evicted.iter().map(|s| s.key).collect::<Vec<_>>(), [0]);
+    }
+
+    #[test]
+    fn only_kestrel_files_in_its_own_folder_are_deletable() {
+        let owned = Path::new("/data/Kestrel/Shots");
+        let ok = owned.join("Kestrel 2026-12-19 at 14.05.12.png");
+        assert!(is_owned_file(&ok, owned));
+        assert!(is_owned_file(&owned.join("Kestrel a-2.jpg"), owned));
+        // User folders, other names, traversal and nested paths are never touched.
+        assert!(!is_owned_file(
+            Path::new("/Users/me/Desktop/Kestrel a.png"),
+            owned
+        ));
+        assert!(!is_owned_file(&owned.join("notes.txt"), owned));
+        assert!(!is_owned_file(&owned.join("Kestrel a.txt"), owned));
+        assert!(!is_owned_file(&owned.join("sub/Kestrel a.png"), owned));
+        assert!(!is_owned_file(
+            Path::new("/data/Kestrel/Shots/../Kestrel a.png"),
+            owned
+        ));
+    }
+
+    #[test]
+    fn bad_timestamps_are_dropped_on_load_and_never_overflow() {
+        let dir = std::env::temp_dir().join(format!("kestrel-shots-bad-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("shots.json");
+        let now = now_secs();
+        let row = |key: u64, at: u64| {
+            format!(
+                r#"{{"key":{key},"path":"/tmp/{key}.png","width":1,"height":1,"scale":1.0,"bytes":1,"annotated":false,"at":{at}}}"#
+            )
+        };
+        let json = format!(
+            "[{},{},{},{}]",
+            row(1, u64::MAX),
+            row(2, now + 10 * 86_400),
+            row(3, 0),
+            row(4, now)
+        );
+        std::fs::write(&path, json).unwrap();
+        let keys: Vec<u64> = load(&path).iter().map(|s| s.key).collect();
+        assert_eq!(keys, [3, 4]);
+        std::fs::remove_dir_all(dir).unwrap();
+        // Even a row that bypassed `load` renders without panicking.
+        let s = Shot {
+            key: 1,
+            path: "/tmp/x.png".into(),
+            width: 1,
+            height: 1,
+            scale: 1.,
+            bytes: 1,
+            annotated: false,
+            at: u64::MAX,
+        };
+        assert_eq!(s.feed_item().at, SystemTime::UNIX_EPOCH);
     }
 
     #[test]

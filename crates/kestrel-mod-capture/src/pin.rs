@@ -112,6 +112,12 @@ impl Render for Pin {
         div()
             .id("capture-pin")
             .track_focus(&self.focus)
+            .key_context(kestrel_ui::actions::CONTEXT)
+            .on_action(
+                cx.listener(|this, _: &kestrel_ui::actions::CloseWindow, window, cx| {
+                    this.close(window, cx)
+                }),
+            )
             .size_full()
             .border(HAIRLINE)
             .border_color(t.colors.outline_variant)

@@ -1,0 +1,26 @@
+# Licence gate for CI (`cargo deny check licenses`; ADR-0061). Only permissive licences
+# and MPL-2.0 (file-level copyleft, already linked through GPUI) are accepted; anything
+# else fails the build until reviewed. Workspace crates (publish = false) are skipped.
+
+[graph]
+targets = ["aarch64-apple-darwin"]
+all-features = false
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "0BSD",
+    "Zlib",
+    "BSL-1.0",
+    "Unlicense",
+    "Unicode-3.0",
+    "MPL-2.0",
+]
+
+[licenses.private]
+ignore = true

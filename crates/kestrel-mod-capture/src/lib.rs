@@ -36,6 +36,11 @@ pub const ID: &str = "capture";
 
 /// A ScreenCaptureKit call that has not answered by now never will (pending TCC prompt,
 /// `replayd` hang, display removed): give up so the capture hotkeys keep working.
+/// QA/screenshot hooks driven by environment variables (`KESTREL_OPEN=capture:…`,
+/// `KESTREL_CAPTURE_*`): compiled in for debug builds and the `dev-hooks` feature only,
+/// never for release bundles (ADR-0061).
+pub(crate) const DEV_HOOKS: bool = cfg!(any(debug_assertions, feature = "dev-hooks"));
+
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(3);
 
 pub const HOTKEY_FULL: &str = "capture.full";
@@ -193,15 +198,30 @@ fn route(img: CapturedImage, origin: Option<Origin>, cx: &mut App) {
 /// Pin / Silent Copy: optional PII blur, then save + copy + feed, without UI.
 fn deliver_in_background(img: CapturedImage, blur: bool, announce: bool, cx: &mut App) {
     cx.spawn(async move |cx| {
-        let img = if blur {
+        let (img, blur_failed) = if blur {
             cx.background_executor()
                 .spawn(async move { blur_pii(img) })
                 .await
         } else {
-            img
+            (img, None)
         };
         let (w, h) = (img.width, img.height);
-        let copy = cx.update(|cx| settings::get(cx).auto_copy);
+        // Auto-blur fails closed for the clipboard: an image whose sensitive text could
+        // not be scanned is saved (as captured) but not copied, and the user is told.
+        let copy = blur_failed.is_none() && cx.update(|cx| settings::get(cx).auto_copy);
+        if let Some(e) = &blur_failed {
+            let e = e.clone();
+            cx.update(|cx| {
+                toast::show(
+                    "capture",
+                    "Sensitive-text blur could not run",
+                    format!("The screenshot is not blurred and was not copied. {e}"),
+                    6,
+                    cx,
+                )
+            });
+        }
+        let announce = announce && blur_failed.is_none();
         let task = cx.update(|cx| persist(img, false, None, copy, cx));
         match task.await {
             Ok(saved) if announce => cx.update(|cx| {
@@ -229,24 +249,30 @@ fn deliver_in_background(img: CapturedImage, blur: bool, announce: bool, cx: &mu
 }
 
 /// Run OCR with PII detection and pixelate what it finds (blocking; background only).
-fn blur_pii(mut img: CapturedImage) -> CapturedImage {
+/// Returns the image and, if the scan failed, why (the image is then unblurred).
+fn blur_pii(mut img: CapturedImage) -> (CapturedImage, Option<String>) {
     match ocr::recognize(&img, true) {
         Ok(r) => {
             let block = (kestrel_ui::theme::capture::PIXELATE_BLOCK * img.scale.max(1.)) as u32;
             for rect in r.pii_pixels(img.width, img.height) {
                 annotate::pixelate(&mut img, rect, block);
             }
+            (img, None)
         }
-        Err(e) => log::warn!("auto-blur skipped: {e}"),
+        Err(e) => {
+            log::warn!("auto-blur skipped: {e}");
+            (img, Some(e))
+        }
     }
-    img
 }
 
 /// Encode, write (new file or `prev`'s), optionally copy, and record in the feed.
 ///
 /// The file is written to a temp name and renamed into place, so a failed re-save never
-/// truncates the previous good file. If the folder cannot be written, the shot goes to
-/// `~/Desktop` instead (and `Saved::fallback` says so). The clipboard copy happens even
+/// truncates the previous good file. If a user-chosen folder cannot be written, the shot
+/// goes to [`fallback_dir`] instead (and a toast says so); shots kept only in Kestrel's
+/// own folder never fall back to a visible one. A re-save keeps the file's original
+/// encoding, so the bytes always match the extension. The clipboard copy happens even
 /// when saving fails.
 pub(crate) fn persist(
     img: CapturedImage,
@@ -256,8 +282,16 @@ pub(crate) fn persist(
     cx: &mut App,
 ) -> Task<Result<Saved, String>> {
     let s = settings::get(cx);
-    let format = s.format.image_format();
+    let format = match &prev {
+        Some(p) => format_of(&p.path),
+        None => s.format.image_format(),
+    };
     let dir = s.output_dir();
+    let fallback = fallback_dir(
+        prev.as_ref().map(|p| p.path.as_path()),
+        &dir,
+        &store::owned_dir(),
+    );
     let name = store::file_name(SystemTime::now(), format.extension());
     let key = prev.as_ref().map_or_else(store::new_key, |p| p.key);
     let retina = s.retina;
@@ -283,6 +317,7 @@ pub(crate) fn persist(
                 prev.as_ref().map(|p| p.path.as_path()),
                 &dir,
                 &name,
+                fallback.as_deref(),
             );
             Ok::<_, String>((
                 img.width,
@@ -333,14 +368,41 @@ pub(crate) fn persist(
     })
 }
 
+/// The encoding a re-saved file must keep: JPEG for `.jpg`/`.jpeg`, otherwise PNG.
+fn format_of(path: &Path) -> ImageFormat {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some(e) if e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg") => {
+            ImageFormat::Jpeg
+        }
+        _ => ImageFormat::Png,
+    }
+}
+
+/// Where a shot goes if its folder cannot be written: `~/Desktop`, or
+/// `~/Pictures/Kestrel` when the Desktop itself failed. `None` for shots kept in
+/// Kestrel's own folder (`owned`): those must not silently become visible files.
+fn fallback_dir(prev: Option<&Path>, dir: &Path, owned: &Path) -> Option<PathBuf> {
+    let target = prev.and_then(Path::parent).unwrap_or(dir);
+    if target == owned {
+        return None;
+    }
+    let desktop = settings::expand_home("~/Desktop");
+    Some(if target == desktop {
+        settings::expand_home("~/Pictures/Kestrel")
+    } else {
+        desktop
+    })
+}
+
 /// Write `bytes` atomically: over `prev` (re-save of an annotated shot) or as a new,
-/// non-colliding file in `dir`. On failure, try `~/Desktop`. Returns the path written
+/// non-colliding file in `dir`. On failure, try `fallback`. Returns the path written
 /// and, for a fallback, why the first choice failed.
 fn save_file(
     bytes: &[u8],
     prev: Option<&Path>,
     dir: &Path,
     name: &str,
+    fallback: Option<&Path>,
 ) -> Result<(PathBuf, Option<String>), String> {
     let first = match prev {
         Some(p) => write_atomic(p, bytes).map(|()| p.to_path_buf()),
@@ -351,15 +413,14 @@ fn save_file(
         Err(e) => e,
     };
     log::warn!("saving screenshot: {err}");
-    let desktop = settings::expand_home("~/Desktop");
+    let Some(fallback) = fallback else {
+        return Err(err);
+    };
     let fallback_name = prev
         .and_then(|p| p.file_name())
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| name.to_owned());
-    if prev.is_none() && dir == desktop {
-        return Err(err);
-    }
-    write_new(&desktop, &fallback_name, bytes)
+    write_new(fallback, &fallback_name, bytes)
         .map(|path| (path, Some(err.clone())))
         .map_err(|e2| format!("{err}; {e2}"))
 }
@@ -564,6 +625,9 @@ impl Module for CaptureModule {
 /// `capture:full`, `capture:area`, `capture:ocr`, `capture:annotate=<png>`,
 /// `capture:pin=<png>`.
 fn dev_open(cx: &mut App) {
+    if !DEV_HOOKS {
+        return;
+    }
     let Ok(what) = std::env::var("KESTREL_OPEN") else {
         return;
     };
@@ -635,7 +699,7 @@ mod tests {
         assert_eq!(c.file_name().unwrap(), "Shot-3.png");
         assert_eq!(std::fs::read(&a).unwrap(), b"one");
         // Re-save in place; no temp files are left behind.
-        let (path, fallback) = save_file(b"new", Some(&a), &dir, "ignored.png").unwrap();
+        let (path, fallback) = save_file(b"new", Some(&a), &dir, "ignored.png", None).unwrap();
         assert_eq!((path.as_path(), fallback), (a.as_path(), None));
         assert_eq!(std::fs::read(&a).unwrap(), b"new");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
@@ -658,6 +722,39 @@ mod tests {
             2,
             "temp file left behind"
         );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn resaves_keep_their_encoding() {
+        assert_eq!(format_of(Path::new("/a/Kestrel x.png")), ImageFormat::Png);
+        assert_eq!(format_of(Path::new("/a/Kestrel x.jpg")), ImageFormat::Jpeg);
+        assert_eq!(format_of(Path::new("/a/x.JPEG")), ImageFormat::Jpeg);
+        assert_eq!(format_of(Path::new("/a/noext")), ImageFormat::Png);
+    }
+
+    #[test]
+    fn private_shots_never_fall_back_to_a_visible_folder() {
+        let owned = Path::new("/data/Kestrel/Shots");
+        let desktop = settings::expand_home("~/Desktop");
+        let user = Path::new("/Volumes/Gone/Shots");
+        assert_eq!(fallback_dir(None, owned, owned), None);
+        assert_eq!(
+            fallback_dir(Some(&owned.join("Kestrel a.png")), user, owned),
+            None
+        );
+        assert_eq!(fallback_dir(None, user, owned), Some(desktop.clone()));
+        assert_eq!(
+            fallback_dir(None, &desktop, owned),
+            Some(settings::expand_home("~/Pictures/Kestrel"))
+        );
+        // A failed private save reports the error instead of writing elsewhere.
+        let dir = tmp("private");
+        std::fs::create_dir_all(&dir).unwrap();
+        let blocked = dir.join("file");
+        std::fs::write(&blocked, b"x").unwrap();
+        assert!(save_file(b"img", None, &blocked, "Kestrel a.png", None).is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -118,11 +118,15 @@ pub fn init(mode: ThemeMode, cx: &mut App) {
 }
 
 /// Dev aid: `KESTREL_RENDER_TIMING=1` logs how long building each view's element tree takes
-/// (the part of a frame our code controls; GPUI layout/paint come after).
+/// (the part of a frame our code controls; GPUI layout/paint come after). Only in debug
+/// builds and with the `dev-hooks` feature (ADR-0061); otherwise a no-op.
 pub struct RenderTimer(Option<(&'static str, std::time::Instant)>);
 
 impl RenderTimer {
     pub fn start(name: &'static str) -> Self {
+        if !cfg!(any(debug_assertions, feature = "dev-hooks")) {
+            return Self(None);
+        }
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let on = *ON.get_or_init(|| std::env::var_os("KESTREL_RENDER_TIMING").is_some());
         Self(on.then(|| (name, std::time::Instant::now())))
@@ -138,4 +142,16 @@ impl Drop for RenderTimer {
             );
         }
     }
+}
+
+/// Standard window shortcuts. Kestrel has no app menu (an accessory app), so macOS does
+/// not route ⌘W/⌘Q/⌘, by itself; `kestrel-app` binds them for every element inside a
+/// [`actions::CONTEXT`] key context, and views handle [`actions::CloseWindow`] when they
+/// need to clean up on close.
+pub mod actions {
+    gpui::actions!(kestrel, [CloseWindow, Quit, OpenSettings]);
+    /// Key context every Kestrel window's focused root carries.
+    pub const CONTEXT: &str = "KestrelWindow";
+    /// Added while a shortcut is being recorded, so ⌘W/⌘Q/⌘, can be recorded.
+    pub const RECORDING: &str = "KestrelRecording";
 }

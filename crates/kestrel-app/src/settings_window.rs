@@ -94,8 +94,9 @@ pub struct SettingsContent {
     focus: gpui::FocusHandle,
     /// Hotkey id whose shortcut is being recorded.
     recording: Option<&'static str>,
-    /// "… footprint" line in the General pane.
-    footprint: Entity<TelemetryText>,
+    /// "… footprint" line in the General pane: sampled when the pane is shown, not
+    /// ticking, so the cached pane is not rebuilt every 2 s (ADR-0048).
+    footprint: Option<String>,
     scroll: gpui::ScrollHandle,
 }
 
@@ -114,9 +115,8 @@ impl SettingsWindow {
         .detach();
         kestrel_module_api::permissions::refresh_permissions(cx);
         crate::login_item::refresh(cx);
-        let model = cx.new(TelemetryModel::new);
-        let telemetry = cx.new(|cx| TelemetryText::new(model.clone(), TelemetryFormat::MemCpu, cx));
-        let footprint = cx.new(|cx| TelemetryText::new(model, TelemetryFormat::Footprint, cx));
+        let model = cx.new(|cx| TelemetryModel::new(window, cx));
+        let telemetry = cx.new(|cx| TelemetryText::new(model, TelemetryFormat::MemCpu, cx));
         let content = cx.new(|cx| {
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
@@ -124,11 +124,11 @@ impl SettingsWindow {
                 pane,
                 focus,
                 recording: None,
-                footprint,
+                footprint: None,
                 scroll: gpui::ScrollHandle::new(),
             }
         });
-        if std::env::var_os("KESTREL_SCROLL_BENCH").is_some() {
+        if crate::DEV_HOOKS && std::env::var_os("KESTREL_SCROLL_BENCH").is_some() {
             scroll_bench(content.clone(), window);
         }
         Self { content, telemetry }
@@ -361,7 +361,7 @@ impl SettingsContent {
                                 row(
                                     true,
                                     "Show live CPU and RAM telemetry in popover header",
-                                    Some("Sampled only while the popover is open"),
+                                    Some("Also in this sidebar; sampled only while the window is focused"),
                                 )
                                 .child(checkbox(
                                     t,
@@ -430,7 +430,20 @@ impl SettingsContent {
                                     .text_color(c.on_surface)
                                     .child("GPUI Metal Renderer"),
                             )
-                            .child(self.footprint.clone()),
+                            .child(
+                                div()
+                                    .t_mono_sm()
+                                    .text_color(c.on_surface_variant)
+                                    .child(format!(
+                                        "{} footprint · 0 background webviews",
+                                        self.footprint.clone().unwrap_or_else(|| {
+                                            kestrel_core::format::megabytes(
+                                                kestrel_platform::ProcessSample::now()
+                                                    .footprint_bytes,
+                                            )
+                                        })
+                                    )),
+                            ),
                     )
                     .child(
                         kestrel_ui::components::button(
@@ -621,6 +634,16 @@ impl Render for SettingsContent {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _timer = kestrel_ui::RenderTimer::start("settings-pane");
         let t = Theme::get(cx);
+        // Footprint snapshot: taken when General is shown, dropped when it is left.
+        if self.pane.as_ref() == GENERAL {
+            self.footprint.get_or_insert_with(|| {
+                kestrel_core::format::megabytes(
+                    kestrel_platform::ProcessSample::now().footprint_bytes,
+                )
+            });
+        } else {
+            self.footprint = None;
+        }
         let pane = if self.pane.as_ref() == GENERAL {
             self.general(&t, cx).into_any_element()
         } else {
@@ -631,6 +654,20 @@ impl Render for SettingsContent {
         };
         div()
             .track_focus(&self.focus)
+            // ⌘W/⌘Q/⌘, (window_keys), except while recording a shortcut.
+            .key_context(if self.recording.is_some() {
+                "KestrelWindow KestrelRecording"
+            } else {
+                kestrel_ui::actions::CONTEXT
+            })
+            .on_action(
+                cx.listener(|_, _: &kestrel_ui::actions::CloseWindow, window, _| {
+                    window.remove_window()
+                }),
+            )
+            // Already here; the app-level handler would open a second window, because
+            // this one is checked out while the action is dispatched.
+            .on_action(cx.listener(|_, _: &kestrel_ui::actions::OpenSettings, _, _| {}))
             .on_key_down(cx.listener(Self::on_key))
             .size_full()
             .flex()

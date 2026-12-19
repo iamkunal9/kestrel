@@ -11,7 +11,7 @@ name = "kestrel"
 path = "src/main.rs"
 
 [features]
-default   = ["awake", "clipboard", "capture", "voice", "dev-shaders"]
+default   = ["awake", "clipboard", "capture", "voice", "dev-shaders", "dev-hooks"]
 awake     = ["dep:kestrel-mod-awake"]
 clipboard = ["dep:kestrel-mod-clipboard"]
 capture   = ["dep:kestrel-mod-capture"]
@@ -21,6 +21,10 @@ whisper   = ["voice", "kestrel-mod-voice/whisper"]
 # Compile Metal shaders at runtime: needed on machines with only Command Line
 # Tools (no Xcode `metal` tool). Release/CI builds disable it (ADR-0009).
 dev-shaders = ["gpui_platform/runtime_shaders"]
+# Environment-variable QA hooks (KESTREL_OPEN, KESTREL_SCROLL_BENCH, KESTREL_RENDER_TIMING,
+# KESTREL_CAPTURE_*) in release builds. Always on in debug builds; dropped, like
+# dev-shaders, by bundle/CI builds that pass an explicit feature list (ADR-0061).
+dev-hooks = ["kestrel-ui/dev-hooks", "kestrel-mod-capture?/dev-hooks"]
 
 [dependencies]
 gpui.workspace = true

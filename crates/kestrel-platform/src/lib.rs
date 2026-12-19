@@ -198,11 +198,39 @@ pub mod instance {
     /// Keeps the "show yourself" observer alive.
     pub struct Observer(#[allow(dead_code)] imp::instance::ActivationObserver);
 
-    /// `Err` means another Kestrel already runs for this user.
-    pub fn acquire() -> Result<Lock, PlatformError> {
+    /// Why the lock was not taken.
+    #[derive(Debug)]
+    pub enum LockError {
+        /// Another Kestrel holds it: ask that one to show itself and exit.
+        AlreadyRunning,
+        /// The lock file could not be created or locked (full disk, unwritable data
+        /// folder, …). Not proof of a second instance: carry on without the lock.
+        Unavailable(PlatformError),
+    }
+
+    impl std::fmt::Display for LockError {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                LockError::AlreadyRunning => f.write_str("another Kestrel is already running"),
+                LockError::Unavailable(e) => write!(f, "instance lock unavailable: {e}"),
+            }
+        }
+    }
+
+    /// Only `flock`'s "would block" means another instance; any other error is reported
+    /// as [`LockError::Unavailable`] (review H1).
+    pub fn classify(err: std::io::Error) -> LockError {
+        if err.raw_os_error() == Some(libc::EWOULDBLOCK) {
+            LockError::AlreadyRunning
+        } else {
+            LockError::Unavailable(PlatformError(err.to_string()))
+        }
+    }
+
+    pub fn acquire() -> Result<Lock, LockError> {
         imp::instance::acquire(&data_dir().join("kestrel.lock"))
             .map(Lock)
-            .map_err(|e| PlatformError(format!("another instance holds the lock: {e}")))
+            .map_err(classify)
     }
     /// Ask the running instance to show its popover.
     pub fn notify_running() {
@@ -211,6 +239,32 @@ pub mod instance {
     /// `()` arrives whenever a second launch asks this instance to show itself.
     pub fn observe(events: async_channel::Sender<()>) -> Observer {
         Observer(imp::instance::observe(events))
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn only_contention_means_already_running() {
+            let dir = std::env::temp_dir().join(format!("kestrel-lock-{}", std::process::id()));
+            let path = dir.join("kestrel.lock");
+            let held = imp::instance::acquire(&path).expect("first lock");
+            let second = imp::instance::acquire(&path).map(|_| ()).map_err(classify);
+            assert!(
+                matches!(second, Err(LockError::AlreadyRunning)),
+                "{second:?}"
+            );
+            drop(held);
+            assert!(imp::instance::acquire(&path).is_ok(), "released on drop");
+            // A data folder that cannot be created is not "another instance".
+            let blocked = std::path::Path::new("/dev/null/kestrel/kestrel.lock");
+            let err = imp::instance::acquire(blocked)
+                .map(|_| ())
+                .map_err(classify);
+            assert!(matches!(err, Err(LockError::Unavailable(_))), "{err:?}");
+            std::fs::remove_dir_all(dir).unwrap();
+        }
     }
 }
 

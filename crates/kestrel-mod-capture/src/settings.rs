@@ -113,7 +113,7 @@ impl CaptureSettings {
         if self.save_to_folder {
             expand_home(&self.folder)
         } else {
-            kestrel_platform::data_dir().join("Shots")
+            crate::store::owned_dir()
         }
     }
 }
