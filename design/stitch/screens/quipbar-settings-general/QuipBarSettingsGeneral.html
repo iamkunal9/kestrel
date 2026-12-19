@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kestrel Settings — General</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface-container dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface font-body antialiased">
+
+  <!-- macOS Desktop Backdrop -->
+  <div class="min-h-screen w-full flex flex-col bg-light-surface-container dark:bg-dark-surface-container-lowest">
+
+    <!-- macOS Top Menu Bar -->
+    <header class="w-full h-8 px-gutter-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between select-none">
+      <nav aria-label="macOS system menu" class="flex items-center gap-gutter-lg">
+        <span class="material-symbols-outlined text-[16px] text-light-on-surface dark:text-dark-on-surface" aria-hidden="true">laptop_mac</span>
+        <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">Kestrel</span>
+        <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hidden sm:inline">Preferences</span>
+      </nav>
+      <div class="flex items-center gap-gutter-md">
+        <span class="material-symbols-outlined text-[15px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">wifi</span>
+        <span class="material-symbols-outlined text-[15px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">battery_full</span>
+        <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4 17L12 4L20 9L13 12L17 20L10 15L4 17Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Kestrel</span>
+        </span>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums">Fri Dec 18  12:52 PM</span>
+      </div>
+    </header>
+
+    <!-- Centered macOS Preferences Window -->
+    <main class="flex-1 w-full p-gutter-xl flex items-center justify-center">
+      <section
+        aria-label="QuipBar Preferences Window"
+        class="w-full max-w-4xl rounded-lg bg-light-surface dark:bg-dark-surface border border-light-outline-variant dark:border-dark-outline-variant shadow-2xl overflow-hidden grid grid-cols-1 md:grid-cols-[220px_1fr]"
+      >
+        <!-- Left Sidebar Navigation -->
+        <aside class="bg-light-surface-container-low dark:bg-dark-surface-container-low border-b md:border-b-0 md:border-r border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col justify-between gap-gutter-lg">
+          <div class="flex flex-col gap-gutter-md">
+            <div class="flex items-center justify-between px-gutter-xs">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="w-3 h-3 rounded-full bg-light-error dark:bg-dark-error"></span>
+                <span class="w-3 h-3 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant"></span>
+                <span class="w-3 h-3 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant"></span>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">⌘,</span>
+            </div>
+
+            <nav aria-label="Settings sections" class="flex flex-col gap-gutter-xs">
+              <a
+                href="../quipbar-settings/QuipBarSettings.html"
+                class="w-full text-left px-gutter-sm py-gutter-sm rounded flex items-center gap-gutter-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-lg transition-colors duration-state-change"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">mic</span>
+                <span data-design-text-token="label-lg">Voice &amp; Models</span>
+              </a>
+
+              <a
+                href="../quipbar-settings-screenshots/QuipBarSettingsScreenshots.html"
+                class="w-full text-left px-gutter-sm py-gutter-sm rounded flex items-center gap-gutter-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-lg transition-colors duration-state-change"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">screenshot_region</span>
+                <span data-design-text-token="label-lg">Screenshots</span>
+              </a>
+
+              <a
+                href="../quipbar-settings-keep-awake/QuipBarSettingsKeepAwake.html"
+                class="w-full text-left px-gutter-sm py-gutter-sm rounded flex items-center gap-gutter-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-lg transition-colors duration-state-change"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">coffee</span>
+                <span data-design-text-token="label-lg">Keep Awake</span>
+              </a>
+
+              <a
+                href="../quipbar-settings-clipboard/QuipBarSettingsClipboard.html"
+                class="w-full text-left px-gutter-sm py-gutter-sm rounded flex items-center gap-gutter-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-lg transition-colors duration-state-change"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">content_paste</span>
+                <span data-design-text-token="label-lg">Clipboard</span>
+              </a>
+
+              <div
+                aria-current="page"
+                class="w-full text-left px-gutter-sm py-gutter-sm rounded flex items-center gap-gutter-sm bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container font-label text-label-lg"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">tune</span>
+                <span data-design-text-token="label-lg">General</span>
+              </div>
+            </nav>
+          </div>
+
+          <div class="rounded bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm flex flex-col gap-gutter-xs">
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface dark:text-dark-on-surface">Rust + GPUI</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">v0.4.2</span>
+            </div>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">11.4 MB RAM · 0.2% CPU</span>
+          </div>
+        </aside>
+
+        <!-- Right Content: General & Rust+GPUI Runtime -->
+        <div class="p-gutter-xl flex flex-col gap-gutter-lg bg-light-surface dark:bg-dark-surface">
+          <header class="border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-md flex items-center justify-between gap-gutter-sm">
+            <div>
+              <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">General</h1>
+              <p data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Startup behavior, global command deck hotkey, and native Metal runtime.</p>
+            </div>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-sm py-gutter-xs rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container tabular-nums">v0.4.2</span>
+          </header>
+
+          <!-- Global Shortcuts -->
+          <section class="flex flex-col gap-gutter-sm">
+            <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">Global Command Deck</h2>
+            <div class="rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+              <div class="px-gutter-md py-gutter-sm flex items-center justify-between">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Toggle QuipBar Popover</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-sm py-0.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface">⌥Space</span>
+              </div>
+              <div class="px-gutter-md py-gutter-sm flex items-center justify-between">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Focus Search Bar</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-sm py-0.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface">⌘K</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- System & Menu Bar -->
+          <section class="flex flex-col gap-gutter-sm">
+            <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">System &amp; Menu Bar</h2>
+            <div class="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+              <label class="px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md cursor-pointer">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Launch QuipBar at login</span>
+                <input type="checkbox" checked class="rounded-sm border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-primary dark:text-dark-tertiary-container focus:ring-0" />
+              </label>
+              <label class="px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md cursor-pointer">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Show live CPU and RAM telemetry in popover header</span>
+                <input type="checkbox" checked class="rounded-sm border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-primary dark:text-dark-tertiary-container focus:ring-0" />
+              </label>
+              <label class="px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md cursor-pointer">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Check for signed updates automatically</span>
+                <input type="checkbox" checked class="rounded-sm border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-primary dark:text-dark-tertiary-container focus:ring-0" />
+              </label>
+            </div>
+          </section>
+
+          <!-- Native Runtime & Reset -->
+          <section class="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex items-center justify-between gap-gutter-md">
+            <div class="flex flex-col gap-gutter-xs">
+              <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">GPUI Metal Renderer</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">120 Hz ProMotion · 11.4 MB resident · 0 background webviews</span>
+            </div>
+            <button type="button" class="px-gutter-md py-gutter-sm rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-tertiary">
+              <span data-design-text-token="label-sm">Check for Updates</span>
+            </button>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

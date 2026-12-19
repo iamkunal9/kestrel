@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kestrel — Clipboard Quick-Paste (⌘⇧V)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface-container dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface font-body antialiased">
+
+  <!-- macOS Dark Desktop -->
+  <div class="min-h-screen w-full flex flex-col bg-light-surface-container dark:bg-dark-surface-container-lowest">
+
+    <!-- macOS Top Menu Bar -->
+    <header class="w-full h-8 px-gutter-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between select-none">
+      <nav aria-label="macOS system menu" class="flex items-center gap-gutter-lg">
+        <span class="material-symbols-outlined text-[16px] text-light-on-surface dark:text-dark-on-surface" aria-hidden="true">laptop_mac</span>
+        <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">Cursor</span>
+        <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hidden sm:inline">File</span>
+        <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hidden sm:inline">Edit</span>
+        <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hidden sm:inline">View</span>
+      </nav>
+
+      <div class="flex items-center gap-gutter-md">
+        <span class="material-symbols-outlined text-[15px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">wifi</span>
+        <span class="material-symbols-outlined text-[15px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">battery_full</span>
+        <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4 17L12 4L20 9L13 12L17 20L10 15L4 17Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Kestrel</span>
+        </span>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums">Fri Dec 18  12:55 PM</span>
+      </div>
+    </header>
+
+    <!-- Desktop Canvas with Floating Clipboard Quick-Paste Popover -->
+    <main class="flex-1 w-full p-gutter-xl flex items-center justify-center">
+
+      <!-- Floating Quick-Paste Command Palette (⌘⇧V) -->
+      <section
+        aria-label="Kestrel Clipboard Quick-Paste"
+        class="w-full max-w-3xl rounded-xl bg-light-surface dark:bg-dark-surface border border-light-outline-variant dark:border-dark-outline-variant shadow-2xl overflow-hidden flex flex-col"
+      >
+        <!-- Top Search Bar -->
+        <div class="px-gutter-lg py-gutter-md bg-light-surface-container-low dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center gap-gutter-md">
+          <span class="inline-flex items-center justify-center w-7 h-7 rounded-md bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container shrink-0">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M4 17L12 4L20 9L13 12L17 20L10 15L4 17Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+            </svg>
+          </span>
+
+          <div class="flex-1 flex items-center gap-gutter-sm">
+            <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">search</span>
+            <input
+              id="clip-search"
+              type="text"
+              placeholder="Search 142 clips…"
+              aria-label="Search clipboard history"
+              class="w-full bg-transparent border-0 p-0 focus:ring-0 font-body text-body-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant"
+            />
+          </div>
+
+          <div class="flex items-center gap-gutter-sm shrink-0">
+            <span data-design-text-token="mono-sm" class="px-gutter-sm py-0.5 rounded-sm bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">⌘⇧V</span>
+            <span data-design-text-token="mono-sm" class="px-gutter-sm py-0.5 rounded-sm bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Esc</span>
+          </div>
+        </div>
+
+        <!-- Filter Bar -->
+        <div class="px-gutter-lg py-gutter-sm bg-light-surface dark:bg-dark-surface border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-gutter-md flex-wrap">
+          <div role="tablist" aria-label="Clipboard category filter" class="flex items-center gap-gutter-xs">
+            <button type="button" data-filter="all" class="clip-filter px-gutter-md py-1 rounded-full bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container font-label text-label-sm">
+              <span data-design-text-token="label-sm">All</span>
+            </button>
+            <button type="button" data-filter="pinned" class="clip-filter px-gutter-md py-1 rounded-full bg-light-surface-container-low dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-sm">
+              <span data-design-text-token="label-sm">Pinned</span>
+            </button>
+            <button type="button" data-filter="code" class="clip-filter px-gutter-md py-1 rounded-full bg-light-surface-container-low dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-sm">
+              <span data-design-text-token="label-sm">Code</span>
+            </button>
+            <button type="button" data-filter="links" class="clip-filter px-gutter-md py-1 rounded-full bg-light-surface-container-low dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-sm">
+              <span data-design-text-token="label-sm">Links</span>
+            </button>
+          </div>
+
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Auto-paste to Cursor</span>
+        </div>
+
+        <!-- Split Master-Detail Body -->
+        <div class="grid grid-cols-1 md:grid-cols-[310px_1fr] min-h-[360px]">
+
+          <!-- Left Column: Clip List -->
+          <div id="clip-list" role="listbox" aria-label="Recent clipboard items" class="border-b md:border-b-0 md:border-r border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm flex flex-col gap-gutter-xs bg-light-surface-container-low dark:bg-dark-surface-container-low">
+
+            <button
+              type="button"
+              data-clip-id="0"
+              data-category="code"
+              data-pinned="false"
+              class="clip-row w-full text-left px-gutter-md py-gutter-sm rounded-md bg-light-secondary-container dark:bg-dark-secondary-container border border-light-primary dark:border-dark-tertiary flex items-start justify-between gap-gutter-sm"
+            >
+              <div class="flex items-start gap-gutter-sm min-w-0">
+                <span class="material-symbols-outlined text-[16px] text-light-primary dark:text-dark-tertiary mt-0.5 shrink-0" aria-hidden="true">code</span>
+                <div class="min-w-0">
+                  <div data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-secondary-container dark:text-dark-on-secondary-container truncate">cargo build --release --target aarch64-apple-darwin</div>
+                  <div data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Terminal · 1m ago</div>
+                </div>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-secondary-container dark:text-dark-on-secondary-container shrink-0">⌘1</span>
+            </button>
+
+            <button
+              type="button"
+              data-clip-id="1"
+              data-category="pinned"
+              data-pinned="true"
+              class="clip-row w-full text-left px-gutter-md py-gutter-sm rounded-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container border border-transparent flex items-start justify-between gap-gutter-sm"
+            >
+              <div class="flex items-start gap-gutter-sm min-w-0">
+                <span class="material-symbols-outlined text-[16px] text-light-primary dark:text-dark-tertiary mt-0.5 shrink-0" aria-hidden="true">push_pin</span>
+                <div class="min-w-0">
+                  <div data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface truncate">fn gpui_pool_config() -> PoolConfig { ... }</div>
+                  <div data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Cursor · Pinned</div>
+                </div>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">⌘2</span>
+            </button>
+
+            <button
+              type="button"
+              data-clip-id="2"
+              data-category="links"
+              data-pinned="false"
+              class="clip-row w-full text-left px-gutter-md py-gutter-sm rounded-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container border border-transparent flex items-start justify-between gap-gutter-sm"
+            >
+              <div class="flex items-start gap-gutter-sm min-w-0">
+                <span class="material-symbols-outlined text-[16px] text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5 shrink-0" aria-hidden="true">link</span>
+                <div class="min-w-0">
+                  <div data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface truncate">https://github.com/zed-industries/zed/tree/main/crates/gpui</div>
+                  <div data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Safari · 8m ago</div>
+                </div>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">⌘3</span>
+            </button>
+
+            <button
+              type="button"
+              data-clip-id="3"
+              data-category="all"
+              data-pinned="false"
+              class="clip-row w-full text-left px-gutter-md py-gutter-sm rounded-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container border border-transparent flex items-start justify-between gap-gutter-sm"
+            >
+              <div class="flex items-start gap-gutter-sm min-w-0">
+                <span class="material-symbols-outlined text-[16px] text-light-on-surface-variant dark:text-dark-on-surface-variant mt-0.5 shrink-0" aria-hidden="true">article</span>
+                <div class="min-w-0">
+                  <div data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface truncate">The p99 latency spike on the Rust worker settled after we bumped the pool to 32.</div>
+                  <div data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Voice · 14m ago</div>
+                </div>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">⌘4</span>
+            </button>
+
+            <button
+              type="button"
+              data-clip-id="4"
+              data-category="code"
+              data-pinned="true"
+              class="clip-row w-full text-left px-gutter-md py-gutter-sm rounded-md hover:bg-light-surface-container dark:hover:bg-dark-surface-container border border-transparent flex items-start justify-between gap-gutter-sm"
+            >
+              <div class="flex items-start gap-gutter-sm min-w-0">
+                <span class="material-symbols-outlined text-[16px] text-light-primary dark:text-dark-tertiary mt-0.5 shrink-0" aria-hidden="true">push_pin</span>
+                <div class="min-w-0">
+                  <div data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface truncate">caffeinate -d -i -t 3600</div>
+                  <div data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Terminal · Pinned</div>
+                </div>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">⌘5</span>
+            </button>
+
+          </div>
+
+          <!-- Right Column: Full Preview & Actions -->
+          <div class="p-gutter-lg flex flex-col justify-between gap-gutter-lg bg-light-surface dark:bg-dark-surface">
+            <div class="flex flex-col gap-gutter-md">
+              <div class="flex items-center justify-between gap-gutter-md">
+                <span id="preview-kind" data-design-text-token="label-sm" class="px-gutter-sm py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm">Shell Command</span>
+                <span id="preview-meta" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Terminal · 54 chars · 12:54 PM</span>
+              </div>
+
+              <div class="rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md min-h-[180px]">
+                <pre id="preview-body" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface whitespace-pre-wrap break-words leading-relaxed">cargo build --release --target aarch64-apple-darwin</pre>
+              </div>
+            </div>
+
+            <!-- Action Buttons -->
+            <div class="flex items-center justify-between gap-gutter-md pt-gutter-sm border-t border-light-outline-variant dark:border-dark-outline-variant flex-wrap">
+              <div class="flex items-center gap-gutter-sm">
+                <button type="button" class="px-gutter-md py-gutter-xs rounded-md bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container font-label text-label-sm inline-flex items-center gap-gutter-xs hover:opacity-90">
+                  <span class="material-symbols-outlined text-[16px]" aria-hidden="true">content_paste</span>
+                  <span data-design-text-token="label-sm">Paste ↵</span>
+                </button>
+                <button type="button" class="px-gutter-md py-gutter-xs rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-sm hover:opacity-90">
+                  <span data-design-text-token="label-sm">Plain ⇧↵</span>
+                </button>
+              </div>
+
+              <div class="flex items-center gap-gutter-xs">
+                <button type="button" aria-label="Pin clip" class="px-gutter-sm py-gutter-xs rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface font-mono text-mono-sm inline-flex items-center gap-gutter-xs">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">push_pin</span>
+                  <span data-design-text-token="mono-sm">⌘P</span>
+                </button>
+                <button type="button" aria-label="Delete clip" class="px-gutter-sm py-gutter-xs rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-error dark:text-dark-error hover:opacity-80 font-mono text-mono-sm inline-flex items-center gap-gutter-xs">
+                  <span class="material-symbols-outlined text-[15px]" aria-hidden="true">delete</span>
+                  <span data-design-text-token="mono-sm">⌫</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- Telemetry & Keyboard Hint Footer -->
+        <footer class="px-gutter-lg py-gutter-sm bg-light-surface-container-low dark:bg-dark-surface-container-low border-t border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-gutter-md flex-wrap">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">↑↓ Navigate · ↵ Paste · ⌘1–5 Instant Paste</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">142 / 200 clips · 4.0 MB RAM</span>
+        </footer>
+      </section>
+
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const clips = [
+        {
+          kind: 'Shell Command',
+          meta: 'Terminal · 54 chars · 12:54 PM',
+          body: 'cargo build --release --target aarch64-apple-darwin'
+        },
+        {
+          kind: 'Rust Snippet',
+          meta: 'Cursor · 148 chars · Pinned',
+          body: 'fn gpui_pool_config() -> PoolConfig {\n    PoolConfig {\n        max_connections: 32,\n        idle_timeout_secs: 15,\n    }\n}'
+        },
+        {
+          kind: 'URL',
+          meta: 'Safari · 58 chars · 12:47 PM',
+          body: 'https://github.com/zed-industries/zed/tree/main/crates/gpui'
+        },
+        {
+          kind: 'Voice Transcript',
+          meta: 'Kestrel Voice · 86 chars · 12:41 PM',
+          body: 'The p99 latency spike on the Rust worker settled after we bumped the pool to 32.'
+        },
+        {
+          kind: 'Shell Command',
+          meta: 'Terminal · 24 chars · Pinned',
+          body: 'caffeinate -d -i -t 3600'
+        }
+      ];
+
+      const rows = Array.from(document.querySelectorAll('.clip-row'));
+      const filters = Array.from(document.querySelectorAll('.clip-filter'));
+      const searchInput = document.getElementById('clip-search');
+      const previewKind = document.getElementById('preview-kind');
+      const previewMeta = document.getElementById('preview-meta');
+      const previewBody = document.getElementById('preview-body');
+
+      let activeFilter = 'all';
+
+      function selectRow(row) {
+        rows.forEach((r) => {
+          r.classList.remove('bg-light-secondary-container', 'dark:bg-dark-secondary-container', 'border-light-primary', 'dark:border-dark-tertiary');
+          r.classList.add('border-transparent');
+        });
+        row.classList.add('bg-light-secondary-container', 'dark:bg-dark-secondary-container', 'border-light-primary', 'dark:border-dark-tertiary');
+        row.classList.remove('border-transparent');
+
+        const idx = Number(row.dataset.clipId);
+        const clip = clips[idx];
+        if (clip) {
+          previewKind.textContent = clip.kind;
+          previewMeta.textContent = clip.meta;
+          previewBody.textContent = clip.body;
+        }
+      }
+
+      function applyFilters() {
+        const q = searchInput.value.trim().toLowerCase();
+        rows.forEach((row) => {
+          const cat = row.dataset.category;
+          const pinned = row.dataset.pinned === 'true';
+          const text = row.textContent.toLowerCase();
+          const matchesFilter =
+            activeFilter === 'all' ||
+            (activeFilter === 'pinned' && pinned) ||
+            cat === activeFilter;
+          const matchesQuery = !q || text.includes(q);
+          row.hidden = !(matchesFilter && matchesQuery);
+        });
+      }
+
+      rows.forEach((row) => {
+        row.addEventListener('click', () => selectRow(row));
+      });
+
+      filters.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeFilter = btn.dataset.filter;
+          filters.forEach((b) => {
+            b.classList.remove('bg-light-primary', 'dark:bg-dark-tertiary-container', 'text-light-on-primary', 'dark:text-dark-on-tertiary-container');
+            b.classList.add('bg-light-surface-container-low', 'dark:bg-dark-surface-container', 'text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+          });
+          btn.classList.add('bg-light-primary', 'dark:bg-dark-tertiary-container', 'text-light-on-primary', 'dark:text-dark-on-tertiary-container');
+          btn.classList.remove('bg-light-surface-container-low', 'dark:bg-dark-surface-container', 'text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+          applyFilters();
+        });
+      });
+
+      searchInput.addEventListener('input', applyFilters);
+    })();
+  </script>
+</body>
+</html>

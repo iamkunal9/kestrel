@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kestrel — macOS Menu Bar Command Deck</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface-container dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface font-body antialiased">
+
+  <!-- macOS Dark Desktop Environment -->
+  <div class="min-h-screen w-full flex flex-col bg-light-surface-container dark:bg-dark-surface-container-lowest relative overflow-hidden">
+
+    <!-- macOS Top Menu Bar -->
+    <header class="w-full h-8 px-gutter-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between z-20 select-none">
+      <nav aria-label="macOS system menu" class="flex items-center gap-gutter-lg">
+        <span class="material-symbols-outlined text-[16px] text-light-on-surface dark:text-dark-on-surface" aria-hidden="true">laptop_mac</span>
+        <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">Finder</span>
+        <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hidden sm:inline">File</span>
+        <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hidden sm:inline">Edit</span>
+        <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hidden sm:inline">View</span>
+        <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hidden sm:inline">Window</span>
+      </nav>
+
+      <!-- Right Status Tray -->
+      <div class="flex items-center gap-gutter-md">
+        <span class="material-symbols-outlined text-[15px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">wifi</span>
+        <span class="material-symbols-outlined text-[15px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">battery_full</span>
+
+        <!-- Active Kestrel Menu Bar Pill -->
+        <button
+          id="menubar-trigger"
+          type="button"
+          aria-expanded="true"
+          aria-controls="quipbar-popover"
+          class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container transition-colors duration-state-change"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4 17L12 4L20 9L13 12L17 20L10 15L4 17Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Kestrel</span>
+        </button>
+
+        <span class="material-symbols-outlined text-[15px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">search</span>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums">Fri Dec 18  12:52 PM</span>
+      </div>
+    </header>
+
+    <!-- Desktop Workspace Area -->
+    <main class="flex-1 w-full relative p-gutter-lg flex flex-col items-end">
+
+      <!-- Subtle Background Context Window (Rust + GPUI Project) -->
+      <aside aria-label="Background workspace context" class="hidden lg:flex flex-col w-full max-w-2xl lg:absolute lg:top-gutter-lg lg:left-gutter-lg rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg">
+        <div class="flex items-center justify-between pb-gutter-md border-b border-light-outline-variant dark:border-dark-outline-variant">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="w-3 h-3 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant"></span>
+            <span class="w-3 h-3 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant"></span>
+            <span class="w-3 h-3 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant"></span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant ml-gutter-sm">kestrel-gpui/src/popover.rs</span>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Zed · Rust</span>
+        </div>
+        <div class="py-gutter-lg flex flex-col gap-gutter-sm font-mono text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          <p data-design-text-token="body-sm">impl Render for KestrelPopover {</p>
+          <p data-design-text-token="body-sm">&nbsp;&nbsp;fn render(&amp;mut self, cx: &amp;mut ViewContext&lt;Self&gt;) -&gt; impl IntoElement {</p>
+          <p data-design-text-token="body-sm" class="text-light-primary dark:text-dark-tertiary">&nbsp;&nbsp;&nbsp;&nbsp;div().w(px(416.)).bg(cx.theme().surface).child(self.module_dock())</p>
+          <p data-design-text-token="body-sm">&nbsp;&nbsp;}</p>
+          <p data-design-text-token="body-sm">}</p>
+        </div>
+      </aside>
+
+      <!-- Anchored Kestrel Menu Bar Popover -->
+      <section
+        id="quipbar-popover"
+        aria-label="Kestrel Command Deck"
+        class="w-full max-w-[416px] lg:mr-gutter-xl mt-gutter-xs rounded-lg bg-light-surface dark:bg-dark-surface border border-light-outline-variant dark:border-dark-outline-variant shadow-2xl flex flex-col overflow-hidden z-10"
+      >
+        <!-- Top Header with Live Rust/GPUI Telemetry -->
+        <div class="px-gutter-md py-gutter-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="inline-flex items-center justify-center w-7 h-7 rounded bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M4 17L12 4L20 9L13 12L17 20L10 15L4 17Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <h1 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">Kestrel</h1>
+            <!-- COMPONENT: badge-status -->
+            <span
+              id="status-badge"
+              data-component-id="badge-status"
+              data-component-type="badge"
+              data-component-variant="status"
+              role="status"
+              class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container font-label text-label-sm"
+            >
+              <span data-design-text-token="label-sm" id="status-badge-text">Ready</span>
+            </span>
+          </div>
+
+          <div class="flex items-center gap-gutter-sm">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">0.2% · 11 MB</span>
+            <!-- COMPONENT: button-icon -->
+            <button
+              id="btn-open-settings"
+              data-component-id="button-icon"
+              data-component-type="button"
+              data-component-variant="icon"
+              type="button"
+              aria-label="Open QuipBar settings"
+              class="inline-flex items-center justify-center w-7 h-7 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant border border-light-outline-variant dark:border-dark-outline-variant transition-colors duration-state-change hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-container dark:hover:bg-dark-surface-container-high focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-tertiary"
+            >
+              <span class="material-symbols-outlined text-[16px]" aria-hidden="true">tune</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Popover Body -->
+        <div class="p-gutter-md flex flex-col gap-gutter-sm">
+
+          <!-- Unified Search & Command Bar -->
+          <!-- COMPONENT: searchbar-standard -->
+          <form
+            id="quipbar-search-form"
+            data-component-id="searchbar-standard"
+            data-component-type="searchbar"
+            data-component-variant="standard"
+            role="search"
+            class="w-full flex items-center gap-gutter-sm px-gutter-sm py-gutter-xs rounded bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant focus-within:border-light-primary dark:focus-within:border-dark-tertiary transition-colors duration-state-change"
+          >
+            <span class="material-symbols-outlined text-[17px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0" aria-hidden="true">search</span>
+            <input
+              id="quipbar-search-input"
+              type="search"
+              aria-label="Search clips, voice notes, or run commands"
+              placeholder="Search clips, voice, shots, or run command..."
+              class="w-full bg-transparent border-0 p-0 text-body-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant focus:ring-0"
+            />
+            <button
+              type="submit"
+              aria-label="Submit search"
+              class="inline-flex items-center justify-center px-gutter-xs py-0.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant font-mono text-mono-sm shrink-0"
+            >
+              <span data-design-text-token="mono-sm">⌘K</span>
+            </button>
+          </form>
+
+          <!-- 2x2 Interactive Module Dock (Voice, Capture, Keep Awake, Clipboard) -->
+          <div class="grid grid-cols-2 gap-gutter-sm items-stretch">
+
+            <!-- Module 1: Voice (WhisperFlow + Local Models) -->
+            <div
+              id="btn-dictate"
+              role="button"
+              tabindex="0"
+              class="h-full rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm flex flex-col justify-between gap-gutter-xs cursor-pointer transition-colors duration-state-change hover:border-light-primary dark:hover:border-dark-tertiary hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+            >
+              <div class="flex items-center justify-between gap-gutter-xs">
+                <div class="flex items-center gap-gutter-xs">
+                  <span class="inline-flex items-center justify-center w-6 h-6 rounded-sm bg-light-tertiary-container dark:bg-dark-tertiary-container text-light-on-tertiary-container dark:text-dark-on-tertiary-container">
+                    <span class="material-symbols-outlined text-[15px]" aria-hidden="true">mic</span>
+                  </span>
+                  <span id="dictate-title" data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">Voice</span>
+                </div>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-xs py-0.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant">fn</span>
+              </div>
+              <div class="flex items-center justify-between gap-gutter-xs pt-gutter-xs">
+                <span id="dictate-subtitle" data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">WhisperFlow · Cloud</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-primary dark:text-dark-tertiary shrink-0">Dictate</span>
+              </div>
+            </div>
+
+            <!-- Module 2: Capture (Shottr-style) -->
+            <div
+              class="h-full rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm flex flex-col justify-between gap-gutter-xs"
+            >
+              <div class="flex items-center justify-between gap-gutter-xs">
+                <div class="flex items-center gap-gutter-xs">
+                  <span class="inline-flex items-center justify-center w-6 h-6 rounded-sm bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container">
+                    <span class="material-symbols-outlined text-[15px]" aria-hidden="true">screenshot_region</span>
+                  </span>
+                  <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">Capture</span>
+                </div>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-xs py-0.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant">⇧⌘2</span>
+              </div>
+              <div class="grid grid-cols-3 gap-gutter-xs pt-gutter-xs">
+                <button type="button" id="btn-capture" class="shot-action-btn px-gutter-xs py-0.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-sm hover:border-light-primary dark:hover:border-dark-tertiary transition-colors duration-state-change">
+                  <span data-design-text-token="label-sm">Area</span>
+                </button>
+                <button type="button" class="shot-action-btn px-gutter-xs py-0.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-sm hover:border-light-primary dark:hover:border-dark-tertiary transition-colors duration-state-change">
+                  <span data-design-text-token="label-sm">Scroll</span>
+                </button>
+                <button type="button" class="shot-action-btn px-gutter-xs py-0.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface dark:text-dark-on-surface font-label text-label-sm hover:border-light-primary dark:hover:border-dark-tertiary transition-colors duration-state-change">
+                  <span data-design-text-token="label-sm">OCR</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Module 3: Keep Awake (Amphetamine-style) -->
+            <div
+              id="keep-awake-bar"
+              class="h-full rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm flex flex-col justify-between gap-gutter-xs"
+            >
+              <div class="flex items-center justify-between gap-gutter-xs">
+                <div class="flex items-center gap-gutter-xs">
+                  <span id="awake-icon-wrap" class="inline-flex items-center justify-center w-6 h-6 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant border border-light-outline-variant dark:border-dark-outline-variant transition-colors duration-state-change">
+                    <span class="material-symbols-outlined text-[15px]" aria-hidden="true">coffee</span>
+                  </span>
+                  <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">Awake</span>
+                </div>
+                <span id="awake-subtitle" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Off</span>
+              </div>
+              <div role="group" aria-label="Keep Awake duration" class="grid grid-cols-3 gap-gutter-xs pt-gutter-xs">
+                <button type="button" data-duration="15m" class="awake-preset-btn px-gutter-xs py-0.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors duration-state-change">
+                  <span data-design-text-token="mono-sm">15m</span>
+                </button>
+                <button type="button" data-duration="1h" class="awake-preset-btn px-gutter-xs py-0.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors duration-state-change">
+                  <span data-design-text-token="mono-sm">1h</span>
+                </button>
+                <button type="button" data-duration="∞" class="awake-preset-btn px-gutter-xs py-0.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm hover:text-light-on-surface dark:hover:text-dark-on-surface transition-colors duration-state-change">
+                  <span data-design-text-token="mono-sm">∞</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Module 4: Clipboard (Flycut-style) -->
+            <div
+              id="btn-clips-quick"
+              role="button"
+              tabindex="0"
+              class="h-full rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm flex flex-col justify-between gap-gutter-xs cursor-pointer transition-colors duration-state-change hover:border-light-primary dark:hover:border-dark-tertiary hover:bg-light-surface-container dark:hover:bg-dark-surface-container"
+            >
+              <div class="flex items-center justify-between gap-gutter-xs">
+                <div class="flex items-center gap-gutter-xs">
+                  <span class="inline-flex items-center justify-center w-6 h-6 rounded-sm bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container">
+                    <span class="material-symbols-outlined text-[15px]" aria-hidden="true">content_paste</span>
+                  </span>
+                  <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">Clipboard</span>
+                </div>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-xs py-0.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant">⌘⇧V</span>
+              </div>
+              <div class="flex items-center justify-between gap-gutter-xs pt-gutter-xs">
+                <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">42 clips · 3 pinned</span>
+                <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-primary dark:text-dark-tertiary shrink-0">Filter</span>
+              </div>
+            </div>
+
+          </div>
+
+          <!-- Segmented Tool Filter -->
+          <!-- COMPONENT: tabs-with-icon -->
+          <div
+            data-component-id="tabs-with-icon"
+            data-component-type="tabs"
+            data-component-variant="with-icon"
+            class="w-full flex flex-col gap-gutter-sm"
+          >
+            <div role="tablist" aria-label="QuipBar modules" class="grid grid-cols-4 p-gutter-xs rounded bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant gap-gutter-xs">
+              <button
+                role="tab"
+                id="tab-all"
+                data-filter="all"
+                aria-selected="true"
+                aria-controls="panel-stream"
+                tabindex="0"
+                class="tool-tab inline-flex items-center justify-center gap-gutter-xs px-gutter-xs py-gutter-xs rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container-high text-light-primary dark:text-dark-on-surface font-label text-label-sm border border-light-outline-variant dark:border-dark-outline-variant transition-colors duration-state-change"
+              >
+                <span data-design-text-token="label-sm">All</span>
+              </button>
+              <button
+                role="tab"
+                id="tab-clips"
+                data-filter="clip"
+                aria-selected="false"
+                aria-controls="panel-stream"
+                tabindex="-1"
+                class="tool-tab inline-flex items-center justify-center gap-gutter-xs px-gutter-xs py-gutter-xs rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm transition-colors duration-state-change hover:text-light-on-surface dark:hover:text-dark-on-surface"
+              >
+                <span data-design-text-token="label-sm">Clips</span>
+              </button>
+              <button
+                role="tab"
+                id="tab-voice"
+                data-filter="voice"
+                aria-selected="false"
+                aria-controls="panel-stream"
+                tabindex="-1"
+                class="tool-tab inline-flex items-center justify-center gap-gutter-xs px-gutter-xs py-gutter-xs rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm transition-colors duration-state-change hover:text-light-on-surface dark:hover:text-dark-on-surface"
+              >
+                <span data-design-text-token="label-sm">Voice</span>
+              </button>
+              <button
+                role="tab"
+                id="tab-shots"
+                data-filter="shot"
+                aria-selected="false"
+                aria-controls="panel-stream"
+                tabindex="-1"
+                class="tool-tab inline-flex items-center justify-center gap-gutter-xs px-gutter-xs py-gutter-xs rounded-sm text-light-on-surface-variant dark:text-dark-on-surface-variant font-label text-label-sm transition-colors duration-state-change hover:text-light-on-surface dark:hover:text-dark-on-surface"
+              >
+                <span data-design-text-token="label-sm">Shots</span>
+              </button>
+            </div>
+
+            <!-- Unified Compact Activity List -->
+            <div
+              role="tabpanel"
+              id="panel-stream"
+              aria-labelledby="tab-all"
+              tabindex="0"
+              class="rounded bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant divide-y divide-light-outline-variant dark:divide-dark-outline-variant overflow-hidden"
+            >
+              <!-- Row 1: Clipboard SQL Snippet -->
+              <button
+                type="button"
+                data-category="clip"
+                data-search="sql active users query select id email from users"
+                class="activity-item w-full text-left px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-sm hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container transition-colors duration-state-change"
+              >
+                <div class="flex items-center gap-gutter-sm min-w-0">
+                  <span class="material-symbols-outlined text-[16px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0" aria-hidden="true">content_paste</span>
+                  <div class="flex flex-col min-w-0">
+                    <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate">SQL Active Users Query</span>
+                    <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">SELECT id, email FROM users WHERE last_seen...</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-gutter-xs shrink-0">
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">2m</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-xs py-0.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">⌘1</span>
+                </div>
+              </button>
+
+              <!-- Row 2: Voice Transcript -->
+              <button
+                type="button"
+                data-category="voice"
+                data-search="emailing sarah about the api latency spike voice transcript"
+                class="activity-item w-full text-left px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-sm hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container transition-colors duration-state-change"
+              >
+                <div class="flex items-center gap-gutter-sm min-w-0">
+                  <span class="material-symbols-outlined text-[16px] text-light-primary dark:text-dark-tertiary shrink-0" aria-hidden="true">mic</span>
+                  <div class="flex flex-col min-w-0">
+                    <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate">API Latency Note to Sarah</span>
+                    <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">"Emailing Sarah about the API latency spike..."</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-gutter-xs shrink-0">
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">14m</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-xs py-0.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">⌘2</span>
+                </div>
+              </button>
+
+              <!-- Row 3: Screenshot Capture -->
+              <button
+                type="button"
+                data-category="shot"
+                data-search="checkout_flow_crop.png screenshot annotated region ocr"
+                class="activity-item w-full text-left px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-sm hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container transition-colors duration-state-change"
+              >
+                <div class="flex items-center gap-gutter-sm min-w-0">
+                  <span class="material-symbols-outlined text-[16px] text-light-tertiary dark:text-dark-tertiary shrink-0" aria-hidden="true">image</span>
+                  <div class="flex flex-col min-w-0">
+                    <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate">Checkout_flow_crop.png</span>
+                    <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums truncate">1280×720 · Annotated · 240 KB</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-gutter-xs shrink-0">
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">38m</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-xs py-0.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">⌘3</span>
+                </div>
+              </button>
+
+              <!-- Row 4: TypeScript Hook Snippet -->
+              <button
+                type="button"
+                data-category="clip"
+                data-search="react hook snippet usedebounce.ts typescript"
+                class="activity-item w-full text-left px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-sm hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container transition-colors duration-state-change"
+              >
+                <div class="flex items-center gap-gutter-sm min-w-0">
+                  <span class="material-symbols-outlined text-[16px] text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0" aria-hidden="true">code</span>
+                  <div class="flex flex-col min-w-0">
+                    <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface truncate">useDebounce.ts</span>
+                    <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">export function useDebounce&lt;T&gt;(value: T)</span>
+                  </div>
+                </div>
+                <div class="flex items-center gap-gutter-xs shrink-0">
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">1h</span>
+                  <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-xs py-0.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">⌘4</span>
+                </div>
+              </button>
+
+              <!-- Empty Search State -->
+              <div id="empty-state" hidden class="p-gutter-lg text-center">
+                <p data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">No matching items.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Minimal Popover Footer -->
+        <footer class="px-gutter-md py-gutter-xs bg-light-surface-container-low dark:bg-dark-surface-container-low border-t border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+            <span class="inline-flex items-center gap-gutter-xs">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-xs py-0.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">fn</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">Hold to dictate</span>
+            </span>
+            <span id="visible-count" data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">4 items</span>
+          </div>
+
+          <!-- COMPONENT: button-primary -->
+          <button
+            id="btn-paste-latest"
+            data-component-id="button-primary"
+            data-component-type="button"
+            data-component-variant="primary"
+            type="button"
+            class="inline-flex items-center justify-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-sm bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container font-label text-label-sm transition-colors duration-state-change hover:bg-light-primary-container dark:hover:bg-dark-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary dark:focus-visible:ring-dark-tertiary"
+          >
+            <span data-design-text-token="label-sm">Paste Latest</span>
+          </button>
+        </footer>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var activeFilter = 'all';
+      var searchInput = document.getElementById('quipbar-search-input');
+      var searchForm = document.getElementById('quipbar-search-form');
+      var tabs = document.querySelectorAll('.tool-tab');
+      var items = document.querySelectorAll('.activity-item');
+      var emptyState = document.getElementById('empty-state');
+      var visibleCount = document.getElementById('visible-count');
+      var statusBadgeText = document.getElementById('status-badge-text');
+
+      function updateList() {
+        var query = (searchInput.value || '').trim().toLowerCase();
+        var count = 0;
+
+        items.forEach(function (item) {
+          var cat = item.getAttribute('data-category');
+          var text = (item.getAttribute('data-search') || '').toLowerCase();
+          var matchesTab = activeFilter === 'all' || cat === activeFilter;
+          var matchesQuery = !query || text.indexOf(query) !== -1;
+
+          if (matchesTab && matchesQuery) {
+            item.removeAttribute('hidden');
+            count += 1;
+          } else {
+            item.setAttribute('hidden', '');
+          }
+        });
+
+        visibleCount.textContent = count === 1 ? '1 item' : count + ' items';
+        if (count === 0) {
+          emptyState.removeAttribute('hidden');
+        } else {
+          emptyState.setAttribute('hidden', '');
+        }
+      }
+
+      function selectTab(targetTab) {
+        activeFilter = targetTab.getAttribute('data-filter');
+        tabs.forEach(function (t) {
+          var isSelected = t === targetTab;
+          t.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+          t.setAttribute('tabindex', isSelected ? '0' : '-1');
+          if (isSelected) {
+            t.classList.add('bg-light-surface-container-lowest', 'dark:bg-dark-surface-container-high', 'text-light-primary', 'dark:text-dark-on-surface', 'border', 'border-light-outline-variant', 'dark:border-dark-outline-variant');
+            t.classList.remove('text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+          } else {
+            t.classList.remove('bg-light-surface-container-lowest', 'dark:bg-dark-surface-container-high', 'text-light-primary', 'dark:text-dark-on-surface', 'border', 'border-light-outline-variant', 'dark:border-dark-outline-variant');
+            t.classList.add('text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+          }
+        });
+        updateList();
+      }
+
+      tabs.forEach(function (tab) {
+        tab.addEventListener('click', function () { selectTab(tab); });
+      });
+
+      document.getElementById('btn-clips-quick').addEventListener('click', function () {
+        selectTab(document.getElementById('tab-clips'));
+      });
+
+      searchInput.addEventListener('input', updateList);
+      searchForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        updateList();
+      });
+
+      var isDictating = false;
+      var btnDictate = document.getElementById('btn-dictate');
+      var dictateTitle = document.getElementById('dictate-title');
+      var dictateSubtitle = document.getElementById('dictate-subtitle');
+      btnDictate.addEventListener('click', function () {
+        isDictating = !isDictating;
+        dictateTitle.textContent = isDictating ? 'Listening...' : 'Voice';
+        dictateSubtitle.textContent = isDictating ? 'Tap to stop & paste' : 'WhisperFlow · Cloud';
+        statusBadgeText.textContent = isDictating ? 'Recording' : 'Ready';
+      });
+
+      document.querySelectorAll('.shot-action-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var action = btn.querySelector('span').textContent;
+          statusBadgeText.textContent = 'Shot · ' + action;
+          setTimeout(function () {
+            statusBadgeText.textContent = 'Ready';
+          }, 1200);
+        });
+      });
+
+      items.forEach(function (row) {
+        row.addEventListener('click', function () {
+          var prev = statusBadgeText.textContent;
+          statusBadgeText.textContent = 'Copied';
+          setTimeout(function () {
+            statusBadgeText.textContent = prev === 'Copied' ? 'Ready' : prev;
+          }, 900);
+        });
+      });
+
+      var pasteLatest = document.getElementById('btn-paste-latest');
+      pasteLatest.addEventListener('click', function () {
+        var label = pasteLatest.querySelector('span');
+        label.textContent = 'Pasted';
+        setTimeout(function () {
+          label.textContent = 'Paste Latest';
+        }, 1000);
+      });
+
+      var activeAwakeDuration = null;
+      var awakeSubtitle = document.getElementById('awake-subtitle');
+      var awakeIconWrap = document.getElementById('awake-icon-wrap');
+      var awakePresetBtns = document.querySelectorAll('.awake-preset-btn');
+
+      awakePresetBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var dur = btn.getAttribute('data-duration');
+          if (activeAwakeDuration === dur) {
+            activeAwakeDuration = null;
+            awakeSubtitle.textContent = 'Off';
+            statusBadgeText.textContent = 'Ready';
+            awakeIconWrap.classList.remove('bg-light-primary', 'dark:bg-dark-tertiary-container', 'text-light-on-primary', 'dark:text-dark-on-tertiary-container');
+            awakeIconWrap.classList.add('bg-light-surface-container-lowest', 'dark:bg-dark-surface-container', 'text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+          } else {
+            activeAwakeDuration = dur;
+            awakeSubtitle.textContent = dur === '∞' ? 'Indefinite' : dur;
+            statusBadgeText.textContent = 'Awake · ' + dur;
+            awakeIconWrap.classList.add('bg-light-primary', 'dark:bg-dark-tertiary-container', 'text-light-on-primary', 'dark:text-dark-on-tertiary-container');
+            awakeIconWrap.classList.remove('bg-light-surface-container-lowest', 'dark:bg-dark-surface-container', 'text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+          }
+
+          awakePresetBtns.forEach(function (b) {
+            var isSelected = b.getAttribute('data-duration') === activeAwakeDuration;
+            if (isSelected) {
+              b.classList.add('bg-light-primary', 'dark:bg-dark-tertiary-container', 'text-light-on-primary', 'dark:text-dark-on-tertiary-container');
+              b.classList.remove('bg-light-surface-container-lowest', 'dark:bg-dark-surface-container', 'text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+            } else {
+              b.classList.remove('bg-light-primary', 'dark:bg-dark-tertiary-container', 'text-light-on-primary', 'dark:text-dark-on-tertiary-container');
+              b.classList.add('bg-light-surface-container-lowest', 'dark:bg-dark-surface-container', 'text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+            }
+          });
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

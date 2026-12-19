@@ -1,0 +1,105 @@
+//! Menu-bar icon via `NSStatusItem` (hand-rolled, ~80 LOC instead of `tray-icon`; ADR-0012).
+
+use crate::{StatusClick, StatusItemConfig};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObject};
+use objc2::{
+    AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel,
+};
+use objc2_app_kit::{
+    NSImage, NSScreen, NSStatusBar, NSStatusItem, NSVariableStatusItemLength, NSWindow,
+};
+use objc2_foundation::{NSData, NSObjectProtocol, NSRect, NSSize, NSString, ns_string};
+
+struct TargetIvars {
+    clicks: async_channel::Sender<StatusClick>,
+}
+
+define_class!(
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = TargetIvars]
+    struct StatusTarget;
+
+    unsafe impl NSObjectProtocol for StatusTarget {}
+
+    impl StatusTarget {
+        #[unsafe(method(clicked:))]
+        fn clicked(&self, sender: &AnyObject) {
+            // SAFETY: the sender is the NSStatusBarButton; `window` is a plain getter.
+            let window: Option<Retained<NSWindow>> = unsafe { msg_send![sender, window] };
+            if let Some(click) = window.and_then(|w| click_for(&w.frame(), self.mtm())) {
+                let _ = self.ivars().clicks.try_send(click);
+            }
+        }
+    }
+);
+
+/// Convert the button's global (bottom-left origin) frame into display-local coords.
+fn click_for(button: &NSRect, mtm: MainThreadMarker) -> Option<StatusClick> {
+    let mid_x = button.origin.x + button.size.width / 2.0;
+    NSScreen::screens(mtm).iter().find_map(|s| {
+        let f = s.frame();
+        (mid_x >= f.origin.x && mid_x < f.origin.x + f.size.width).then(|| {
+            let top = f.origin.y + f.size.height;
+            StatusClick {
+                display_id: super::displays::screen_number(&s),
+                button_x: (button.origin.x - f.origin.x) as f32,
+                button_width: button.size.width as f32,
+                menu_bar_bottom: (top - button.origin.y) as f32,
+                display_width: f.size.width as f32,
+            }
+        })
+    })
+}
+
+pub struct StatusItem {
+    item: Retained<NSStatusItem>,
+    _target: Retained<StatusTarget>,
+}
+
+impl StatusItem {
+    pub fn install(config: StatusItemConfig, clicks: async_channel::Sender<StatusClick>) -> Self {
+        let mtm = MainThreadMarker::new().expect("StatusItem::install must run on the main thread");
+        let item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
+        let target = StatusTarget::alloc(mtm).set_ivars(TargetIvars { clicks });
+        // SAFETY: plain NSObject init on a freshly allocated instance.
+        let target: Retained<StatusTarget> = unsafe { msg_send![super(target), init] };
+        if let Some(button) = item.button(mtm) {
+            match template_image(config.icon_svg) {
+                Some(img) => button.setImage(Some(&img)),
+                None => button.setTitle(&NSString::from_str("K")),
+            }
+            button.setToolTip(Some(&NSString::from_str(config.tooltip)));
+            // SAFETY: target outlives the button (both owned by `StatusItem`).
+            unsafe {
+                button.setTarget(Some(&target));
+                button.setAction(Some(sel!(clicked:)));
+            }
+        }
+        Self {
+            item,
+            _target: target,
+        }
+    }
+}
+
+impl Drop for StatusItem {
+    fn drop(&mut self) {
+        NSStatusBar::systemStatusBar().removeStatusItem(&self.item);
+    }
+}
+
+/// SVG → template NSImage (NSImage decodes SVG on macOS 14+); falls back to an SF Symbol.
+fn template_image(svg: &[u8]) -> Option<Retained<NSImage>> {
+    let data = NSData::with_bytes(svg);
+    let img = NSImage::initWithData(NSImage::alloc(), &data).or_else(|| {
+        NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            ns_string!("bird"),
+            Some(ns_string!("Kestrel")),
+        )
+    })?;
+    img.setSize(NSSize::new(18.0, 18.0));
+    img.setTemplate(true);
+    Some(img)
+}

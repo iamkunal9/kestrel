@@ -1,0 +1,95 @@
+//! Kestrel design system (ADR-0006): `design/stitch/DESIGN.md` tokens as Rust, the bundled
+//! fonts (ADR-0013), embedded icons, and the small set of components every surface shares.
+//!
+//! Views must take colors, sizes and fonts from here — never hard-code them.
+
+pub mod components;
+pub mod theme;
+pub mod typography;
+
+pub use theme::{Palette, Theme, ThemeMode};
+pub use typography::Typography;
+
+use gpui::{App, AssetSource, SharedString};
+use std::borrow::Cow;
+
+pub const FONT_SANS: &str = "DM Sans";
+pub const FONT_BODY: &str = "Geist";
+pub const FONT_MONO: &str = "DM Mono";
+
+const FONTS: [&[u8]; 4] = [
+    include_bytes!("../assets/fonts/DMSans-Medium.ttf"),
+    include_bytes!("../assets/fonts/DMSans-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/Geist-Regular.ttf"),
+    include_bytes!("../assets/fonts/DMMono-Medium.ttf"),
+];
+
+macro_rules! icons {
+    ($($name:literal),* $(,)?) => {
+        const ICONS: &[(&str, &[u8])] = &[
+            $((concat!("icons/", $name, ".svg"), include_bytes!(concat!("../assets/icons/", $name, ".svg")))),*
+        ];
+    };
+}
+icons!(
+    "capture",
+    "check",
+    "clipboard",
+    "code",
+    "coffee",
+    "command",
+    "gear",
+    "image",
+    "kestrel",
+    "mic",
+    "pin",
+    "power",
+    "search",
+    "sliders",
+    "text",
+);
+
+/// Raw SVG bytes of the app logo, used for the menu-bar template image.
+pub fn logo_svg() -> &'static [u8] {
+    ICONS
+        .iter()
+        .find(|(p, _)| *p == "icons/kestrel.svg")
+        .map(|(_, b)| *b)
+        .unwrap_or_default()
+}
+
+/// Path for `gpui::svg().path(..)`, e.g. `icon_path("mic")`.
+pub fn icon_path(name: &str) -> SharedString {
+    format!("icons/{name}.svg").into()
+}
+
+/// Embedded assets (icons). Passed to `Application::with_assets`.
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
+        Ok(ICONS
+            .iter()
+            .find(|(p, _)| *p == path)
+            .map(|(_, b)| Cow::Borrowed(*b)))
+    }
+
+    fn list(&self, path: &str) -> anyhow::Result<Vec<SharedString>> {
+        Ok(ICONS
+            .iter()
+            .filter(|(p, _)| p.starts_with(path))
+            .map(|(p, _)| SharedString::from(*p))
+            .collect())
+    }
+}
+
+/// Register fonts and install the theme global. Call once at startup.
+pub fn init(mode: ThemeMode, cx: &mut App) {
+    if let Err(err) = cx
+        .text_system()
+        .add_fonts(FONTS.iter().map(|b| Cow::Borrowed(*b)).collect())
+    {
+        eprintln!("kestrel-ui: failed to register fonts: {err:#}");
+    }
+    Theme::install(mode, cx);
+}

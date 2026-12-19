@@ -1,0 +1,39 @@
+# AGENTS.md
+
+**Kestrel** (working name, ADR-0007) is an all-in-one macOS menu-bar utility written in Rust + GPUI with no webview (ADR-0001). It replaces separate keep-awake, screenshot/OCR, hold-to-dictate and clipboard-history apps with one low-resource process (ADR-0002). Targets: idle RSS < 25 MB, ~0% idle CPU, small binary, few dependencies (ADR-0003). macOS first; all OS code sits behind platform traits so Windows/Linux can follow (ADR-0004). Features are modules registered in one place (ADR-0005); the long-term goal is a Raycast-style launcher.
+
+## Layout
+- `design/stitch/` — source designs from Google Stitch: `DESIGN.md` (tokens), `screens/**.html`, `renders/*.png` (rendered screens), `uploads/` (reference screenshots of the apps being replaced). The UI spec. Do not edit; re-export from Stitch instead.
+- `docs/decisions/` — Architecture Decision Records (see below).
+- `docs/research/` — research reports that back the ADRs.
+- `docs/PLAN.md` — phased delivery plan.
+- `crates/` — Cargo workspace members (see `docs/PLAN.md` for the module map).
+
+## Commands
+- Build: `cargo build` (release: `cargo build --release`)
+- Test: `cargo test --workspace`
+- Lint: `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all --check`
+- Run: `cargo run` (binary `kestrel`; menu-bar icon only, no Dock icon). `KESTREL_LOG=info` for logs; `KESTREL_OPEN=popover` or `KESTREL_OPEN=settings[:awake|general|…]` opens a surface at launch (screenshots, manual QA).
+- Build without some modules: `cargo build -p kestrel-app --no-default-features --features awake,clipboard,dev-shaders`
+- `dev-shaders` (default) compiles Metal shaders at runtime because this machine has only Command Line Tools; release/CI builds with Xcode should drop it (ADR-0009).
+- Measure: Activity Monitor "Memory" / `top -l 1 -pid <pid> -stats mem` = phys_footprint (the budget metric, ADR-0014).
+
+## Adding a module
+1. `crates/kestrel-mod-<name>/` implementing `kestrel_module_api::Module` (see `kestrel-mod-awake` for a complete example).
+2. Add it to `[workspace.dependencies]`, as an optional dep + feature in `crates/kestrel-app/Cargo.toml`.
+3. One line in `crates/kestrel-app/src/modules.rs`. The popover card, settings pane, search commands and feed pick it up automatically.
+
+## Engineering rules
+- Every view reads colors/sizes/fonts from the theme (ADR-0006). No hard-coded hex values or pixel offsets in views.
+- Window placement uses the display service (notch, safe area, scale) at show time (ADR-0008).
+- No polling where an OS event source exists; no work while idle; free capture/audio/model memory when done.
+- Feature code calls platform traits, never AppKit directly.
+- Before adding a crate, follow the order in ADR-0003 and record the size impact in a new ADR.
+
+## Decision records — required
+- Before proposing or making a significant choice, read `docs/decisions/README.md` and relevant ADRs. Only `Accepted` ADRs are in force; check their "Alternatives considered" before suggesting an option — it may already be rejected.
+- Significant = new/removed dependency, architecture or infra change, model/provider change, data format/schema change, security tradeoff, or reversing an earlier decision.
+- Every significant choice gets a new ADR (copy `docs/decisions/0000-template.md`) and a row in the index, in the same change as the code.
+- ADRs are immutable history: only Status, links and typos may change. To change a decision, write a new ADR with `Supersedes: NNNN` and set the old one to `Superseded by NNNN`. Never delete ADRs.
+- Never invent rationale; write `Not recorded` and ask.
+- Reference the ADR in commit messages, e.g. `feat: add clipboard store (ADR-0012)`.

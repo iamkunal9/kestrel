@@ -1,0 +1,14 @@
+[package]
+name = "kestrel-core"
+description = "Pure-Rust models, search and settings. No GPUI, no OS code."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

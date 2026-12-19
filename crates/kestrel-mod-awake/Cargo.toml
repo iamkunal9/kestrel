@@ -1,0 +1,18 @@
+[package]
+name = "kestrel-mod-awake"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+kestrel-core.workspace = true
+kestrel-ui.workspace = true
+kestrel-platform.workspace = true
+kestrel-module-api.workspace = true
+log.workspace = true
+serde.workspace = true
+
+[lints]
+workspace = true

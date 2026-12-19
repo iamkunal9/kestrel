@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>App Name &amp; Logo Concepts</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface font-body antialiased p-gutter-xl">
+
+  <div class="w-full flex flex-col gap-gutter-lg">
+    <header class="flex items-center justify-between border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-md">
+      <div>
+        <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">Name &amp; Logo Directions</h1>
+        <p data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Four macOS-native identities designed for a 16px monochrome menu bar template icon and app squircle.</p>
+      </div>
+      <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-sm py-gutter-xs rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container">Rust · GPUI</span>
+    </header>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
+
+      <!-- Concept 1: Kestrel -->
+      <button type="button" class="brand-card text-left rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container border-2 border-light-primary dark:border-dark-tertiary p-gutter-lg flex flex-col gap-gutter-md">
+        <div class="flex items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-md">
+            <div class="w-12 h-12 rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M4 17L12 4L20 9L13 12L17 20L10 15L4 17Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" class="text-light-primary dark:text-dark-tertiary"/>
+              </svg>
+            </div>
+            <div class="flex flex-col">
+              <span data-design-text-token="title-lg" class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface">Kestrel</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Swift · Sharp · Native</span>
+            </div>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm px-gutter-sm py-0.5 rounded-full bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container">Top Pick</span>
+        </div>
+
+        <p data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Named after the agile falcon—evokes instant reflexes for capture, dictation, and clipboard recall.</p>
+
+        <!-- Menu bar preview -->
+        <div class="rounded bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant px-gutter-sm py-gutter-xs flex items-center justify-between">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Menu Bar</span>
+          <div class="flex items-center gap-gutter-sm text-light-on-surface dark:text-dark-on-surface">
+            <span class="material-symbols-outlined text-[14px]" aria-hidden="true">wifi</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M4 17L12 4L20 9L13 12L17 20L10 15L4 17Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+            </svg>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">12:52 PM</span>
+          </div>
+        </div>
+      </button>
+
+      <!-- Concept 2: Latch -->
+      <button type="button" class="brand-card text-left rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-md hover:border-light-primary dark:hover:border-dark-tertiary">
+        <div class="flex items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-md">
+            <div class="w-12 h-12 rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <rect x="4" y="4" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.8" class="text-light-on-surface dark:text-dark-on-surface"/>
+                <rect x="13" y="13" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="1.8" class="text-light-on-surface dark:text-dark-on-surface"/>
+                <path d="M11 7.5H16.5V13" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="text-light-primary dark:text-dark-tertiary"/>
+              </svg>
+            </div>
+            <div class="flex flex-col">
+              <span data-design-text-token="title-lg" class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface">Latch</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Snap · Hold · Recall</span>
+            </div>
+          </div>
+        </div>
+
+        <p data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Tactile mechanical detent—latches onto clips, screen regions, voice transcripts, and awake locks.</p>
+
+        <!-- Menu bar preview -->
+        <div class="rounded bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant px-gutter-sm py-gutter-xs flex items-center justify-between">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Menu Bar</span>
+          <div class="flex items-center gap-gutter-sm text-light-on-surface dark:text-dark-on-surface">
+            <span class="material-symbols-outlined text-[14px]" aria-hidden="true">wifi</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="4" y="4" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="2"/>
+              <rect x="13" y="13" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="2"/>
+              <path d="M11 7.5H16.5V13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">12:52 PM</span>
+          </div>
+        </div>
+      </button>
+
+      <!-- Concept 3: Pinion -->
+      <button type="button" class="brand-card text-left rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-md hover:border-light-primary dark:hover:border-dark-tertiary">
+        <div class="flex items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-md">
+            <div class="w-12 h-12 rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="12" cy="12" r="7" stroke="currentColor" stroke-width="1.8" class="text-light-on-surface dark:text-dark-on-surface"/>
+                <path d="M12 5V12L17 15" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" class="text-light-primary dark:text-dark-tertiary"/>
+              </svg>
+            </div>
+            <div class="flex flex-col">
+              <span data-design-text-token="title-lg" class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface">Pinion</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Precision · Rust</span>
+            </div>
+          </div>
+        </div>
+
+        <p data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Means both a small drive gear and the outer flight feather—a nod to low-level Rust craft.</p>
+
+        <!-- Menu bar preview -->
+        <div class="rounded bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant px-gutter-sm py-gutter-xs flex items-center justify-between">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Menu Bar</span>
+          <div class="flex items-center gap-gutter-sm text-light-on-surface dark:text-dark-on-surface">
+            <span class="material-symbols-outlined text-[14px]" aria-hidden="true">wifi</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <circle cx="12" cy="12" r="7" stroke="currentColor" stroke-width="2"/>
+              <path d="M12 5V12L17 15" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">12:52 PM</span>
+          </div>
+        </div>
+      </button>
+
+      <!-- Concept 4: Spool -->
+      <button type="button" class="brand-card text-left rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-md hover:border-light-primary dark:hover:border-dark-tertiary">
+        <div class="flex items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-md">
+            <div class="w-12 h-12 rounded-xl bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M6 8C6 5.8 8.7 4 12 4C15.3 4 18 5.8 18 8C18 10.2 15.3 12 12 12C8.7 12 6 13.8 6 16C6 18.2 8.7 20 12 20C15.3 20 18 18.2 18 16" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" class="text-light-primary dark:text-dark-tertiary"/>
+              </svg>
+            </div>
+            <div class="flex flex-col">
+              <span data-design-text-token="title-lg" class="font-title text-title-lg text-light-on-surface dark:text-dark-on-surface">Spool</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Ring Buffer · Stream</span>
+            </div>
+          </div>
+        </div>
+
+        <p data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Clean systems metaphor for the in-memory clipboard stack and live audio-to-text stream.</p>
+
+        <!-- Menu bar preview -->
+        <div class="rounded bg-light-surface-container-lowest dark:bg-dark-surface-container-lowest border border-light-outline-variant dark:border-dark-outline-variant px-gutter-sm py-gutter-xs flex items-center justify-between">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Menu Bar</span>
+          <div class="flex items-center gap-gutter-sm text-light-on-surface dark:text-dark-on-surface">
+            <span class="material-symbols-outlined text-[14px]" aria-hidden="true">wifi</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M6 8C6 5.8 8.7 4 12 4C15.3 4 18 5.8 18 8C18 10.2 15.3 12 12 12C8.7 12 6 13.8 6 16C6 18.2 8.7 20 12 20C15.3 20 18 18.2 18 16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm tabular-nums">12:52 PM</span>
+          </div>
+        </div>
+      </button>
+
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const cards = document.querySelectorAll('.brand-card');
+      cards.forEach((card) => {
+        card.addEventListener('click', () => {
+          cards.forEach((c) => {
+            c.classList.remove('border-2', 'border-light-primary', 'dark:border-dark-tertiary', 'dark:bg-dark-surface-container');
+            c.classList.add('border', 'border-light-outline-variant', 'dark:border-dark-outline-variant', 'dark:bg-dark-surface-container-low');
+          });
+          card.classList.remove('border', 'border-light-outline-variant', 'dark:border-dark-outline-variant', 'dark:bg-dark-surface-container-low');
+          card.classList.add('border-2', 'border-light-primary', 'dark:border-dark-tertiary', 'dark:bg-dark-surface-container');
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

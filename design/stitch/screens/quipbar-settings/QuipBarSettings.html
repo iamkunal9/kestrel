@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kestrel Settings — Voice &amp; Local Models</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined, .material-symbols-rounded, .material-symbols-sharp, .material-icons {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface-container dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface font-body antialiased">
+
+  <!-- macOS Desktop Backdrop -->
+  <div class="min-h-screen w-full flex flex-col bg-light-surface-container dark:bg-dark-surface-container-lowest">
+
+    <!-- macOS Top Menu Bar -->
+    <header class="w-full h-8 px-gutter-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between select-none">
+      <nav aria-label="macOS system menu" class="flex items-center gap-gutter-lg">
+        <span class="material-symbols-outlined text-[16px] text-light-on-surface dark:text-dark-on-surface" aria-hidden="true">laptop_mac</span>
+        <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">Kestrel</span>
+        <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hidden sm:inline">Preferences</span>
+      </nav>
+      <div class="flex items-center gap-gutter-md">
+        <span class="material-symbols-outlined text-[15px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">wifi</span>
+        <span class="material-symbols-outlined text-[15px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">battery_full</span>
+        <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4 17L12 4L20 9L13 12L17 20L10 15L4 17Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Kestrel</span>
+        </span>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums">Fri Dec 18  12:52 PM</span>
+      </div>
+    </header>
+
+    <!-- Centered macOS Preferences Window -->
+    <main class="flex-1 w-full p-gutter-xl flex items-center justify-center">
+      <section
+        aria-label="QuipBar Preferences Window"
+        class="w-full max-w-4xl rounded-lg bg-light-surface dark:bg-dark-surface border border-light-outline-variant dark:border-dark-outline-variant shadow-2xl overflow-hidden grid grid-cols-1 md:grid-cols-[220px_1fr]"
+      >
+        <!-- Left Sidebar Navigation -->
+        <aside class="bg-light-surface-container-low dark:bg-dark-surface-container-low border-b md:border-b-0 md:border-r border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col justify-between gap-gutter-lg">
+          <div class="flex flex-col gap-gutter-md">
+            <!-- macOS Window Traffic Lights + App Badge -->
+            <div class="flex items-center justify-between px-gutter-xs">
+              <div class="flex items-center gap-gutter-sm">
+                <span class="w-3 h-3 rounded-full bg-light-error dark:bg-dark-error"></span>
+                <span class="w-3 h-3 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant"></span>
+                <span class="w-3 h-3 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant"></span>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">⌘,</span>
+            </div>
+
+            <!-- Sidebar Tabs -->
+            <nav role="tablist" aria-label="Settings sections" aria-orientation="vertical" class="flex flex-col gap-gutter-xs">
+              <button
+                type="button"
+                role="tab"
+                data-pane="pane-voice"
+                aria-selected="true"
+                class="settings-nav-btn w-full text-left px-gutter-sm py-gutter-sm rounded flex items-center gap-gutter-sm bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container font-label text-label-lg transition-colors duration-state-change"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">mic</span>
+                <span data-design-text-token="label-lg">Voice &amp; Models</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                data-pane="pane-capture"
+                aria-selected="false"
+                class="settings-nav-btn w-full text-left px-gutter-sm py-gutter-sm rounded flex items-center gap-gutter-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-lg transition-colors duration-state-change"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">screenshot_region</span>
+                <span data-design-text-token="label-lg">Screenshots</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                data-pane="pane-awake"
+                aria-selected="false"
+                class="settings-nav-btn w-full text-left px-gutter-sm py-gutter-sm rounded flex items-center gap-gutter-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-lg transition-colors duration-state-change"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">coffee</span>
+                <span data-design-text-token="label-lg">Keep Awake</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                data-pane="pane-clipboard"
+                aria-selected="false"
+                class="settings-nav-btn w-full text-left px-gutter-sm py-gutter-sm rounded flex items-center gap-gutter-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-lg transition-colors duration-state-change"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">content_paste</span>
+                <span data-design-text-token="label-lg">Clipboard</span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                data-pane="pane-general"
+                aria-selected="false"
+                class="settings-nav-btn w-full text-left px-gutter-sm py-gutter-sm rounded flex items-center gap-gutter-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:bg-light-surface-container dark:hover:bg-dark-surface-container hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-lg transition-colors duration-state-change"
+              >
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">tune</span>
+                <span data-design-text-token="label-lg">General</span>
+              </button>
+            </nav>
+          </div>
+
+          <!-- Engine Footprint Summary -->
+          <div class="rounded bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-gutter-sm flex flex-col gap-gutter-xs">
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface dark:text-dark-on-surface">Rust + GPUI</span>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">v0.4.2</span>
+            </div>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">11.4 MB RAM · 0.2% CPU</span>
+          </div>
+        </aside>
+
+        <!-- Right Preference Panes -->
+        <div class="p-gutter-xl flex flex-col gap-gutter-lg bg-light-surface dark:bg-dark-surface">
+
+          <!-- PANE 1: Voice & Local Models -->
+          <div id="pane-voice" role="tabpanel" class="settings-pane flex flex-col gap-gutter-lg">
+            <header class="border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-md flex items-center justify-between gap-gutter-sm">
+              <div>
+                <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">Voice &amp; Models</h1>
+                <p data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Configure WhisperFlow cloud wrapper or switch to local on-device models.</p>
+              </div>
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-sm py-gutter-xs rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container">Hold fn</span>
+            </header>
+
+            <!-- Dictation Engine Selector -->
+            <section class="flex flex-col gap-gutter-sm">
+              <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">Transcription Engine</h2>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-gutter-sm">
+                <button type="button" data-engine="cloud" class="engine-card text-left rounded-md bg-light-surface-container-low dark:bg-dark-surface-container border-2 border-light-primary dark:border-dark-tertiary p-gutter-md flex flex-col gap-gutter-xs transition-colors duration-state-change">
+                  <div class="flex items-center justify-between">
+                    <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">WhisperFlow Wrapper</span>
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm px-gutter-sm py-0.5 rounded-full bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container">Active</span>
+                  </div>
+                  <p data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Low-latency cloud formatting, auto-punctuation, and custom dictionary sync.</p>
+                </button>
+
+                <button type="button" data-engine="local" class="engine-card text-left rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-md flex flex-col gap-gutter-xs hover:border-light-primary dark:hover:border-dark-tertiary transition-colors duration-state-change">
+                  <div class="flex items-center justify-between">
+                    <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">Local Whisper.cpp</span>
+                    <span data-design-text-token="label-sm" class="font-label text-label-sm px-gutter-sm py-0.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant">Offline · Metal</span>
+                  </div>
+                  <p data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Zero cloud calls. Runs quantized GGUF models directly on Apple Silicon GPU.</p>
+                </button>
+              </div>
+            </section>
+
+            <!-- Local Model Manager -->
+            <section class="flex flex-col gap-gutter-sm">
+              <div class="flex items-center justify-between">
+                <h2 data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">On-Device Models</h2>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">~/Library/Application Support/QuipBar/models</span>
+              </div>
+              <div class="rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+                <div class="px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-sm">
+                  <div class="flex flex-col">
+                    <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">whisper-tiny.en-q5_1</span>
+                    <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">75 MB · ~120ms latency</span>
+                  </div>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm px-gutter-sm py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container">Installed</span>
+                </div>
+
+                <div class="px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-sm">
+                  <div class="flex flex-col">
+                    <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">whisper-base.en-q8_0</span>
+                    <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">142 MB · Balanced accuracy</span>
+                  </div>
+                  <button type="button" class="model-dl-btn px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-tertiary">
+                    <span data-design-text-token="label-sm">Download</span>
+                  </button>
+                </div>
+
+                <div class="px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-sm">
+                  <div class="flex flex-col">
+                    <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface">whisper-large-v3-turbo-q5_0</span>
+                    <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">574 MB · Multilingual</span>
+                  </div>
+                  <button type="button" class="model-dl-btn px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-on-surface dark:text-dark-on-surface hover:border-light-primary dark:hover:border-dark-tertiary">
+                    <span data-design-text-token="label-sm">Download</span>
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Dictation Behavior -->
+            <section class="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+              <label class="px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md cursor-pointer">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Hold fn key to dictate (release to paste)</span>
+                <input type="checkbox" checked class="rounded-sm border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-primary dark:text-dark-tertiary-container focus:ring-0" />
+              </label>
+              <label class="px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md cursor-pointer">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Use Apple Silicon Metal GPU acceleration</span>
+                <input type="checkbox" checked class="rounded-sm border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-primary dark:text-dark-tertiary-container focus:ring-0" />
+              </label>
+            </section>
+          </div>
+
+          <!-- PANE 2: Screenshots (Shottr-style) -->
+          <div id="pane-capture" role="tabpanel" hidden class="settings-pane flex flex-col gap-gutter-lg">
+            <header class="border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-md">
+              <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">Screenshots</h1>
+              <p data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Instant capture hotkeys, scrolling capture, and OCR text recognition.</p>
+            </header>
+
+            <section class="rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+              <div class="px-gutter-md py-gutter-sm flex items-center justify-between">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Capture Screen</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-sm py-0.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">⇧⌘1</span>
+              </div>
+              <div class="px-gutter-md py-gutter-sm flex items-center justify-between">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Capture Area</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-sm py-0.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">⇧⌘2</span>
+              </div>
+              <div class="px-gutter-md py-gutter-sm flex items-center justify-between">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Recognize Text / QR (VisionKit)</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-sm py-0.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">^⌥⌘O</span>
+              </div>
+            </section>
+
+            <section class="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+              <label class="px-gutter-md py-gutter-sm flex items-center justify-between cursor-pointer">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Auto-copy capture to clipboard</span>
+                <input type="checkbox" checked class="rounded-sm border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-primary dark:text-dark-tertiary-container focus:ring-0" />
+              </label>
+              <div class="px-gutter-md py-gutter-sm flex items-center justify-between">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Save folder</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">~/Desktop/Captures</span>
+              </div>
+            </section>
+          </div>
+
+          <!-- PANE 3: Keep Awake (Amphetamine-style) -->
+          <div id="pane-awake" role="tabpanel" hidden class="settings-pane flex flex-col gap-gutter-lg">
+            <header class="border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-md">
+              <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">Keep Awake</h1>
+              <p data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Prevent macOS display or system sleep manually or via smart triggers.</p>
+            </header>
+
+            <section class="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+              <label class="px-gutter-md py-gutter-sm flex items-center justify-between cursor-pointer">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Allow display sleep</span>
+                <input type="checkbox" class="rounded-sm border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-primary dark:text-dark-tertiary-container focus:ring-0" />
+              </label>
+              <label class="px-gutter-md py-gutter-sm flex items-center justify-between cursor-pointer">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Allow system sleep when display is closed</span>
+                <input type="checkbox" checked class="rounded-sm border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-primary dark:text-dark-tertiary-container focus:ring-0" />
+              </label>
+              <label class="px-gutter-md py-gutter-sm flex items-center justify-between cursor-pointer">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Allow screen saver after 45m of inactivity</span>
+                <input type="checkbox" class="rounded-sm border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-primary dark:text-dark-tertiary-container focus:ring-0" />
+              </label>
+            </section>
+
+            <section class="rounded-md bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+              <div class="px-gutter-md py-gutter-sm flex items-center justify-between">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Start Indefinitely</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-sm py-0.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">⌘I</span>
+              </div>
+              <div class="px-gutter-md py-gutter-sm flex items-center justify-between">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">While File is Downloading</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-sm py-0.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">⌘F</span>
+              </div>
+            </section>
+          </div>
+
+          <!-- PANE 4: Clipboard (Flycut-style) -->
+          <div id="pane-clipboard" role="tabpanel" hidden class="settings-pane flex flex-col gap-gutter-lg">
+            <header class="border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-md">
+              <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">Clipboard</h1>
+              <p data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">In-memory ring buffer history, privacy exclusions, and paste behavior.</p>
+            </header>
+
+            <section class="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+              <div class="px-gutter-md py-gutter-sm flex items-center justify-between">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">History capacity</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">250 items</span>
+              </div>
+              <label class="px-gutter-md py-gutter-sm flex items-center justify-between cursor-pointer">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Ignore password managers (1Password, Keychain)</span>
+                <input type="checkbox" checked class="rounded-sm border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-primary dark:text-dark-tertiary-container focus:ring-0" />
+              </label>
+              <label class="px-gutter-md py-gutter-sm flex items-center justify-between cursor-pointer">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Paste as plain text by default</span>
+                <input type="checkbox" checked class="rounded-sm border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-primary dark:text-dark-tertiary-container focus:ring-0" />
+              </label>
+            </section>
+          </div>
+
+          <!-- PANE 5: General -->
+          <div id="pane-general" role="tabpanel" hidden class="settings-pane flex flex-col gap-gutter-lg">
+            <header class="border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-md">
+              <h1 data-design-text-token="headline-lg" class="font-headline text-headline-lg text-light-on-surface dark:text-dark-on-surface">General</h1>
+              <p data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Startup, global command hotkey, and resource telemetry.</p>
+            </header>
+
+            <section class="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant divide-y divide-light-outline-variant dark:divide-dark-outline-variant">
+              <label class="px-gutter-md py-gutter-sm flex items-center justify-between cursor-pointer">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Launch QuipBar at login</span>
+                <input type="checkbox" checked class="rounded-sm border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-primary dark:text-dark-tertiary-container focus:ring-0" />
+              </label>
+              <label class="px-gutter-md py-gutter-sm flex items-center justify-between cursor-pointer">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Show CPU &amp; RAM telemetry in popover header</span>
+                <input type="checkbox" checked class="rounded-sm border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-primary dark:text-dark-tertiary-container focus:ring-0" />
+              </label>
+              <div class="px-gutter-md py-gutter-sm flex items-center justify-between">
+                <span data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">Open Popover Shortcut</span>
+                <span data-design-text-token="mono-sm" class="font-mono text-mono-sm px-gutter-sm py-0.5 rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant">⌘K</span>
+              </div>
+            </section>
+          </div>
+
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      var navBtns = document.querySelectorAll('.settings-nav-btn');
+      var panes = document.querySelectorAll('.settings-pane');
+
+      navBtns.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var targetId = btn.getAttribute('data-pane');
+          navBtns.forEach(function (b) {
+            var isSelected = b === btn;
+            b.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+            if (isSelected) {
+              b.classList.add('bg-light-primary', 'dark:bg-dark-tertiary-container', 'text-light-on-primary', 'dark:text-dark-on-tertiary-container');
+              b.classList.remove('text-light-on-surface-variant', 'dark:text-dark-on-surface-variant', 'hover:bg-light-surface-container', 'dark:hover:bg-dark-surface-container');
+            } else {
+              b.classList.remove('bg-light-primary', 'dark:bg-dark-tertiary-container', 'text-light-on-primary', 'dark:text-dark-on-tertiary-container');
+              b.classList.add('text-light-on-surface-variant', 'dark:text-dark-on-surface-variant', 'hover:bg-light-surface-container', 'dark:hover:bg-dark-surface-container');
+            }
+          });
+          panes.forEach(function (pane) {
+            if (pane.id === targetId) {
+              pane.removeAttribute('hidden');
+            } else {
+              pane.setAttribute('hidden', '');
+            }
+          });
+        });
+      });
+
+      document.querySelectorAll('.model-dl-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var span = btn.querySelector('span');
+          span.textContent = 'Downloading...';
+          setTimeout(function () {
+            span.textContent = 'Installed';
+          }, 1200);
+        });
+      });
+    })();
+  </script>
+</body>
+</html>

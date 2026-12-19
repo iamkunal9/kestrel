@@ -1,0 +1,39 @@
+[package]
+name = "kestrel-app"
+description = "The Kestrel menu-bar binary: status item, popover, settings window, module wiring."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "kestrel"
+path = "src/main.rs"
+
+[features]
+default   = ["awake", "clipboard", "capture", "voice", "dev-shaders"]
+awake     = ["dep:kestrel-mod-awake"]
+clipboard = ["dep:kestrel-mod-clipboard"]
+capture   = ["dep:kestrel-mod-capture"]
+voice     = ["dep:kestrel-mod-voice"]
+# Compile Metal shaders at runtime: needed on machines with only Command Line
+# Tools (no Xcode `metal` tool). Release/CI builds disable it (ADR-0009).
+dev-shaders = ["gpui_platform/runtime_shaders"]
+
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+anyhow.workspace = true
+log.workspace = true
+async-channel.workspace = true
+kestrel-core.workspace = true
+kestrel-ui.workspace = true
+kestrel-platform.workspace = true
+kestrel-module-api.workspace = true
+kestrel-mod-awake     = { workspace = true, optional = true }
+kestrel-mod-clipboard = { workspace = true, optional = true }
+kestrel-mod-capture   = { workspace = true, optional = true }
+kestrel-mod-voice     = { workspace = true, optional = true }
+
+[lints]
+workspace = true

@@ -1,0 +1,671 @@
+//! The menu-bar "command deck" (design: `QuipBarMenuPopover`).
+//!
+//! Lifecycle (ADR-0012): created when the status item is clicked, destroyed on Esc,
+//! click-outside or a second click. Nothing about it stays in memory while closed.
+
+use crate::commands;
+use crate::telemetry::{self, Telemetry};
+use gpui::{
+    App, AppContext, Bounds, Context, DisplayId, FocusHandle, Focusable, Global,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Task, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowHandle, WindowKind, WindowOptions, div, point, prelude::FluentBuilder, px, size,
+};
+use kestrel_core::{FeedItem, FeedKind, feed::merge_recent, format::relative_age};
+use kestrel_module_api::{Command, ModuleRegistry, settings};
+use kestrel_platform::StatusClick;
+use kestrel_ui::components::{
+    ButtonKind, Tone, badge, button, icon, icon_button, keycap, muted, segmented,
+};
+use kestrel_ui::theme::{HAIRLINE, radius, space};
+use kestrel_ui::{Theme, Typography};
+use std::time::{Duration, Instant, SystemTime};
+
+const WIDTH: f32 = 416.;
+const HEIGHT: f32 = 540.;
+/// Gap between the menu bar and the popover.
+const DROP: f32 = 6.;
+/// Margin kept from display edges.
+const EDGE: f32 = 8.;
+const MAX_RESULTS: usize = 8;
+const FEED_LIMIT: usize = 20;
+
+#[derive(Default)]
+struct PopoverState {
+    window: Option<WindowHandle<Popover>>,
+    /// When the popover last closed itself; a status-item click right after that is the
+    /// same click that caused the close and must not reopen it.
+    closed_at: Option<Instant>,
+}
+impl Global for PopoverState {}
+
+/// Status-item click: close if open, otherwise open anchored under the icon.
+pub fn toggle(click: StatusClick, cx: &mut App) {
+    let state = cx.default_global::<PopoverState>();
+    if state
+        .closed_at
+        .is_some_and(|t| t.elapsed() < Duration::from_millis(300))
+    {
+        return;
+    }
+    if let Some(handle) = state.window.take()
+        && handle
+            .update(cx, |_, window, _| window.remove_window())
+            .is_ok()
+    {
+        return;
+    }
+    open(click, cx);
+}
+
+fn open(click: StatusClick, cx: &mut App) {
+    // Centre under the icon, clamped to the display (ADR-0008).
+    let x = (click.button_x + click.button_width / 2. - WIDTH / 2.)
+        .clamp(EDGE, (click.display_width - WIDTH - EDGE).max(EDGE));
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds {
+            origin: point(px(x), px(click.menu_bar_bottom + DROP)),
+            size: size(px(WIDTH), px(HEIGHT)),
+        })),
+        display_id: Some(DisplayId::new(u64::from(click.display_id))),
+        titlebar: None,
+        kind: WindowKind::PopUp,
+        window_background: WindowBackgroundAppearance::Transparent,
+        focus: true,
+        show: true,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        ..Default::default()
+    };
+    let opening = cx.open_window(options, |window, cx| cx.new(|cx| Popover::new(window, cx)));
+    cx.spawn(async move |cx| match opening.await {
+        Ok(handle) => cx.update(|cx| {
+            cx.default_global::<PopoverState>().window = Some(handle);
+            cx.activate(true);
+        }),
+        Err(err) => log::error!("opening popover: {err:#}"),
+    })
+    .detach();
+}
+
+fn mark_closed(cx: &mut App) {
+    let state = cx.default_global::<PopoverState>();
+    state.window = None;
+    state.closed_at = Some(Instant::now());
+}
+
+/// A search result: a command or a feed item.
+enum Hit {
+    Command(Command),
+    Item(FeedItem),
+}
+
+pub struct Popover {
+    focus: FocusHandle,
+    query: String,
+    tab: usize,
+    selected: usize,
+    telemetry: Option<Telemetry>,
+    _ticker: Option<Task<()>>,
+}
+
+impl Popover {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let focus = cx.focus_handle();
+        window.focus(&focus, cx);
+
+        // Close when another app or window takes focus (click outside).
+        cx.observe_window_activation(window, |_, window, cx| {
+            if !window.is_window_active() {
+                mark_closed(cx);
+                window.remove_window();
+            }
+        })
+        .detach();
+        cx.observe_window_appearance(window, |_, _, cx| Theme::refresh(cx))
+            .detach();
+
+        let show_metrics = settings(cx).show_metrics;
+        let ticker = show_metrics.then(|| {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(telemetry::INTERVAL).await;
+                    let alive = this.update(cx, |this, cx| {
+                        if let Some(t) = this.telemetry.as_mut() {
+                            t.tick();
+                        }
+                        cx.notify();
+                    });
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            })
+        });
+
+        Self {
+            focus,
+            query: String::new(),
+            tab: 0,
+            selected: 0,
+            telemetry: show_metrics.then(Telemetry::new),
+            _ticker: ticker,
+        }
+    }
+
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        mark_closed(cx);
+        window.remove_window();
+    }
+
+    fn hits(&self, cx: &App) -> Vec<Hit> {
+        let q = self.query.trim();
+        let mut scored: Vec<(i32, Hit)> = commands::all(cx)
+            .into_iter()
+            .filter_map(|c| {
+                kestrel_core::score(q, &c.haystack()).map(|m| (m.score, Hit::Command(c)))
+            })
+            .collect();
+        for module in ModuleRegistry::enabled(cx) {
+            for item in module.recent(200, cx) {
+                let text = format!("{} {}", item.title, item.subtitle);
+                if let Some(m) = kestrel_core::score(q, &text) {
+                    scored.push((m.score, Hit::Item(item)));
+                }
+            }
+        }
+        scored.sort_by_key(|h| std::cmp::Reverse(h.0));
+        scored
+            .into_iter()
+            .take(MAX_RESULTS)
+            .map(|(_, h)| h)
+            .collect()
+    }
+
+    fn feed(&self, cx: &App) -> Vec<FeedItem> {
+        let kind = FeedKind::TABS[self.tab];
+        let items = ModuleRegistry::enabled(cx)
+            .iter()
+            .flat_map(|m| m.recent(FEED_LIMIT, cx))
+            .collect();
+        merge_recent(items, kind, FEED_LIMIT)
+    }
+
+    fn run_hit(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(hit) = self.hits(cx).into_iter().nth(index) else {
+            return;
+        };
+        self.close(window, cx);
+        match hit {
+            Hit::Command(c) => (c.run)(window, cx),
+            Hit::Item(item) => open_item(&item, window, cx),
+        }
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let k = &event.keystroke;
+        let m = k.modifiers;
+        let searching = !self.query.trim().is_empty();
+        match k.key.as_str() {
+            "escape" if searching => self.query.clear(),
+            "escape" => return self.close(window, cx),
+            "backspace" if m.platform || m.alt => self.query.clear(),
+            "backspace" => {
+                self.query.pop();
+            }
+            "up" => self.selected = self.selected.saturating_sub(1),
+            "down" => self.selected = (self.selected + 1).min(MAX_RESULTS - 1),
+            "enter" if searching => return self.run_hit(self.selected, window, cx),
+            "tab" if !searching => {
+                let n = FeedKind::TABS.len();
+                self.tab = if m.shift {
+                    (self.tab + n - 1) % n
+                } else {
+                    (self.tab + 1) % n
+                };
+            }
+            "," if m.platform => {
+                self.close(window, cx);
+                return crate::settings_window::open(None, cx);
+            }
+            "q" if m.platform => return cx.quit(),
+            _ if m.platform || m.control => return,
+            _ => match &k.key_char {
+                Some(ch) if !ch.chars().any(char::is_control) => {
+                    self.query.push_str(ch);
+                    self.selected = 0;
+                }
+                _ => return,
+            },
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    // ------------------------------------------------------------ sections
+
+    fn header(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let c = t.colors;
+        let status = ModuleRegistry::enabled(cx)
+            .iter()
+            .find_map(|m| m.status(cx));
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(space::SM)
+            .px(space::MD)
+            .py(space::SM)
+            .bg(if t.is_dark {
+                c.surface_container_low
+            } else {
+                c.surface_container_lowest
+            })
+            .border_b(HAIRLINE)
+            .border_color(c.outline_variant)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(space::SM)
+                    .child(
+                        div()
+                            .size(px(28.))
+                            .rounded(radius::DEFAULT)
+                            .bg(c.accent)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon("kestrel", 16., c.on_accent)),
+                    )
+                    .child(div().t_title_md().text_color(c.on_surface).child("Kestrel"))
+                    .child(match status {
+                        Some(text) => badge(t, text, Tone::Accent),
+                        None => badge(t, "Ready", Tone::Neutral),
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(space::SM)
+                    .children(self.telemetry.as_ref().map(|tm| {
+                        div()
+                            .t_mono_sm()
+                            .text_color(c.on_surface_variant)
+                            .child(format!("{} · {}", tm.cpu_text(), tm.mem_text()))
+                    }))
+                    .child(
+                        icon_button(t, "open-settings", "sliders").on_click(cx.listener(
+                            |this, _, window, cx| {
+                                this.close(window, cx);
+                                crate::settings_window::open(None, cx);
+                            },
+                        )),
+                    ),
+            )
+    }
+
+    fn search_field(&self, t: &Theme, window: &Window) -> impl IntoElement + use<> {
+        let c = t.colors;
+        let focused = self.focus.is_focused(window);
+        let empty = self.query.is_empty();
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(space::SM)
+            .px(space::SM)
+            .py(px(6.))
+            .rounded(radius::DEFAULT)
+            .bg(c.surface_container_lowest)
+            .border(HAIRLINE)
+            .border_color(if focused {
+                c.primary
+            } else {
+                c.outline_variant
+            })
+            .child(icon("search", 16., c.on_surface_variant))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .t_body_md()
+                    .when(!empty, |d| {
+                        d.text_color(c.on_surface).child(self.query.clone())
+                    })
+                    // Static caret: no blink timer, so an idle open popover costs no frames.
+                    .when(focused, |d| {
+                        d.child(div().w(px(1.5)).h(px(15.)).bg(c.primary))
+                    })
+                    .when(empty, |d| {
+                        d.child(
+                            div()
+                                .pl(px(2.))
+                                .truncate()
+                                .text_color(c.on_surface_variant)
+                                .child("Search clips, voice, shots, or run command…"),
+                        )
+                    }),
+            )
+            .child(keycap(t, "⌘K"))
+    }
+
+    fn deck(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let cards: Vec<_> = ModuleRegistry::enabled(cx)
+            .into_iter()
+            .map(|m| m.card(window, cx))
+            .collect();
+        let mut rows = Vec::new();
+        let mut it = cards.into_iter();
+        while let Some(a) = it.next() {
+            let b = it.next();
+            rows.push(
+                div()
+                    .flex()
+                    .gap(space::SM)
+                    .child(div().flex_1().min_w_0().flex().flex_col().child(a))
+                    .child(div().flex_1().min_w_0().flex().flex_col().children(b)),
+            );
+        }
+        div().flex().flex_col().gap(space::SM).children(rows)
+    }
+
+    fn tabs(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let entity = cx.entity().downgrade();
+        segmented(
+            t,
+            "feed-tab",
+            FeedKind::TABS.iter().map(|k| FeedKind::tab_label(*k)),
+            self.tab,
+            move |i| {
+                let entity = entity.clone();
+                Box::new(move |_, _, cx| {
+                    let _ = entity.update(cx, |this, cx| {
+                        this.tab = i;
+                        cx.notify();
+                    });
+                })
+            },
+        )
+    }
+
+    fn feed_list(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let c = t.colors;
+        let items = self.feed(cx);
+        let frame = div()
+            .id("feed")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .rounded(radius::DEFAULT)
+            .border(HAIRLINE)
+            .border_color(c.outline_variant)
+            .bg(c.surface_container_low);
+        if items.is_empty() {
+            let what = match FeedKind::TABS[self.tab] {
+                Some(FeedKind::Clip) => "Copied text, links and images",
+                Some(FeedKind::Voice) => "Dictations",
+                Some(FeedKind::Shot) => "Screenshots",
+                _ => "Copies, dictations and captures",
+            };
+            return frame.child(
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(space::XS)
+                    .p(space::LG)
+                    .child(icon("clipboard", 20., c.outline))
+                    .child(
+                        div()
+                            .t_title_md()
+                            .text_color(c.on_surface)
+                            .child("Nothing here yet"),
+                    )
+                    .child(muted(t, format!("{what} will appear here."))),
+            );
+        }
+        let now = SystemTime::now();
+        frame.children(items.into_iter().enumerate().map(|(i, item)| {
+            let shortcut = (i < 9).then(|| keycap(t, format!("⌘{}", i + 1)));
+            let target = item.clone();
+            div()
+                .id(("feed-row", i))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(space::SM)
+                .px(space::MD)
+                .py(space::SM)
+                .when(i > 0, |d| {
+                    d.border_t(HAIRLINE).border_color(c.outline_variant)
+                })
+                .cursor_pointer()
+                .hover(|s| s.bg(c.surface_container))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.close(window, cx);
+                    open_item(&target, window, cx);
+                }))
+                .child(row_text(
+                    t,
+                    item.icon,
+                    item.title.into(),
+                    item.subtitle.into(),
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(space::XS)
+                        .flex_none()
+                        .child(
+                            div()
+                                .t_mono_sm()
+                                .text_color(c.on_surface_variant)
+                                .child(relative_age(item.at, now)),
+                        )
+                        .children(shortcut),
+                )
+        }))
+    }
+
+    fn results(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let c = t.colors;
+        let hits = self.hits(cx);
+        let selected = self.selected.min(hits.len().saturating_sub(1));
+        let list = div()
+            .id("results")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .rounded(radius::DEFAULT)
+            .border(HAIRLINE)
+            .border_color(c.outline_variant)
+            .bg(c.surface_container_low);
+        if hits.is_empty() {
+            return list.child(
+                div()
+                    .p(space::LG)
+                    .flex()
+                    .justify_center()
+                    .child(muted(t, format!("No matches for “{}”", self.query.trim()))),
+            );
+        }
+        list.children(hits.into_iter().enumerate().map(|(i, hit)| {
+            let (icon_name, title, subtitle): (&str, SharedString, SharedString) = match &hit {
+                Hit::Command(cmd) => (cmd.icon, cmd.title.clone(), cmd.subtitle.clone()),
+                Hit::Item(item) => (
+                    item.icon,
+                    item.title.clone().into(),
+                    item.subtitle.clone().into(),
+                ),
+            };
+            let active = i == selected;
+            div()
+                .id(("result", i))
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(space::SM)
+                .px(space::MD)
+                .py(space::SM)
+                .when(i > 0, |d| {
+                    d.border_t(HAIRLINE).border_color(c.outline_variant)
+                })
+                .when(active, |d| d.bg(c.surface_container_high))
+                .cursor_pointer()
+                .hover(|s| s.bg(c.surface_container))
+                .on_click(cx.listener(move |this, _, window, cx| this.run_hit(i, window, cx)))
+                .child(row_text(t, icon_name, title, subtitle))
+                .children(active.then(|| keycap(t, "↩")))
+        }))
+    }
+
+    fn footer(&self, t: &Theme, searching: bool) -> impl IntoElement + use<> {
+        let c = t.colors;
+        let hint = if searching {
+            "↑↓ Select · ↩ Run"
+        } else {
+            "Tab Filter · ⌘, Settings"
+        };
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .px(space::MD)
+            .py(space::SM)
+            .border_t(HAIRLINE)
+            .border_color(c.outline_variant)
+            .bg(if t.is_dark {
+                c.surface_container_low
+            } else {
+                c.surface_container_lowest
+            })
+            .child(
+                div()
+                    .t_mono_sm()
+                    .text_color(c.on_surface_variant)
+                    .child(hint),
+            )
+            // Becomes live with the clipboard engine (Phase 2).
+            .child(
+                button(t, "paste-latest", "Paste Latest", ButtonKind::Primary)
+                    .opacity(0.4)
+                    .cursor_default(),
+            )
+    }
+}
+
+/// Icon + title + mono subtitle, truncating.
+fn row_text(
+    t: &Theme,
+    icon_name: &str,
+    title: SharedString,
+    subtitle: SharedString,
+) -> impl IntoElement {
+    let c = t.colors;
+    div()
+        .flex()
+        .items_center()
+        .gap(space::SM)
+        .min_w_0()
+        .child(icon(icon_name, 16., c.on_surface_variant))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .child(
+                    div()
+                        .t_title_md()
+                        .text_color(c.on_surface)
+                        .truncate()
+                        .child(title),
+                )
+                .when(!subtitle.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .t_mono_sm()
+                            .text_color(c.on_surface_variant)
+                            .truncate()
+                            .child(subtitle),
+                    )
+                }),
+        )
+}
+
+fn open_item(item: &FeedItem, window: &mut Window, cx: &mut App) {
+    if let Some(module) = ModuleRegistry::get(item.module, cx) {
+        module.open_item(item.key, window, cx);
+    }
+}
+
+impl Focusable for Popover {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for Popover {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Theme::get(cx);
+        let c = t.colors;
+        let searching = !self.query.trim().is_empty();
+        let header = self.header(&t, cx);
+        let search = self.search_field(&t, window);
+        let body = if searching {
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .child(self.results(&t, cx))
+        } else {
+            let deck = self.deck(window, cx);
+            let tabs = self.tabs(&t, cx);
+            let feed = self.feed_list(&t, cx);
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .gap(space::SM)
+                .child(deck)
+                .child(tabs)
+                .child(feed)
+        };
+        div()
+            .id("popover")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .rounded(radius::LG)
+            .border(HAIRLINE)
+            .border_color(c.outline_variant)
+            .bg(c.surface)
+            .text_color(c.on_surface)
+            .t_body_md()
+            .child(header)
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .gap(space::SM)
+                    .p(space::MD)
+                    .child(search)
+                    .child(body),
+            )
+            .child(self.footer(&t, searching))
+    }
+}

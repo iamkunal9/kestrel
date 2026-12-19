@@ -1,0 +1,15 @@
+[package]
+name = "kestrel-module-api"
+description = "Module contract and registry shared by every feature module (ADR-0005, ADR-0010)."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+gpui.workspace = true
+kestrel-core.workspace = true
+log.workspace = true
+
+[lints]
+workspace = true

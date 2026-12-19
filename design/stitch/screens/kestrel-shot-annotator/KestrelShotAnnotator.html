@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kestrel — Screenshot &amp; OCR Overlay</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface-container dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface font-body antialiased">
+
+  <!-- macOS Dark Desktop -->
+  <div class="min-h-screen w-full flex flex-col bg-light-surface-container dark:bg-dark-surface-container-lowest">
+
+    <!-- macOS Top Menu Bar -->
+    <header class="w-full h-8 px-gutter-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between select-none">
+      <nav aria-label="macOS system menu" class="flex items-center gap-gutter-lg">
+        <span class="material-symbols-outlined text-[16px] text-light-on-surface dark:text-dark-on-surface" aria-hidden="true">laptop_mac</span>
+        <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">Kestrel</span>
+        <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hidden sm:inline">Capture Annotator</span>
+      </nav>
+
+      <div class="flex items-center gap-gutter-md">
+        <span class="material-symbols-outlined text-[15px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">wifi</span>
+        <span class="material-symbols-outlined text-[15px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">battery_full</span>
+        <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface border border-light-outline-variant dark:border-dark-outline-variant">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4 17L12 4L20 9L13 12L17 20L10 15L4 17Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Kestrel</span>
+        </span>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums">Fri Dec 18  12:55 PM</span>
+      </div>
+    </header>
+
+    <!-- Centered Shottr-style Annotator Window -->
+    <main class="flex-1 w-full p-gutter-xl flex items-center justify-center">
+      <section
+        aria-label="Kestrel Screenshot Annotator"
+        class="w-full max-w-4xl rounded-lg bg-light-surface dark:bg-dark-surface border border-light-outline-variant dark:border-dark-outline-variant shadow-2xl overflow-hidden flex flex-col"
+      >
+        <!-- Top Compact Annotation Toolbar -->
+        <div class="px-gutter-md py-gutter-sm bg-light-surface-container-low dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant flex flex-wrap items-center justify-between gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm">
+            <div class="flex items-center gap-gutter-xs pr-gutter-sm border-r border-light-outline-variant dark:border-dark-outline-variant">
+              <span class="w-3 h-3 rounded-full bg-light-error dark:bg-dark-error"></span>
+              <span class="w-3 h-3 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant"></span>
+              <span class="w-3 h-3 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant"></span>
+            </div>
+
+            <!-- Drawing & Redaction Tools -->
+            <div role="toolbar" aria-label="Annotation tools" class="flex items-center gap-gutter-xs">
+              <button type="button" data-tool="arrow" class="annot-tool-btn px-gutter-sm py-gutter-xs rounded-sm bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container inline-flex items-center gap-gutter-xs font-label text-label-sm">
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">north_east</span>
+                <span data-design-text-token="label-sm">Arrow</span>
+              </button>
+              <button type="button" data-tool="box" class="annot-tool-btn px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant border border-light-outline-variant dark:border-dark-outline-variant inline-flex items-center gap-gutter-xs font-label text-label-sm hover:text-light-on-surface dark:hover:text-dark-on-surface">
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">crop_square</span>
+                <span data-design-text-token="label-sm">Box</span>
+              </button>
+              <button type="button" data-tool="redact" class="annot-tool-btn px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant border border-light-outline-variant dark:border-dark-outline-variant inline-flex items-center gap-gutter-xs font-label text-label-sm hover:text-light-on-surface dark:hover:text-dark-on-surface">
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">blur_on</span>
+                <span data-design-text-token="label-sm">Redact</span>
+              </button>
+              <button type="button" data-tool="ocr" class="annot-tool-btn px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant border border-light-outline-variant dark:border-dark-outline-variant inline-flex items-center gap-gutter-xs font-label text-label-sm hover:text-light-on-surface dark:hover:text-dark-on-surface">
+                <span class="material-symbols-outlined text-[16px]" aria-hidden="true">document_scanner</span>
+                <span data-design-text-token="label-sm">OCR</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Dimensions & Output Actions -->
+          <div class="flex items-center gap-gutter-sm">
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant tabular-nums">1280×720 · 240 KB</span>
+            <button type="button" class="px-gutter-sm py-gutter-xs rounded-sm bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-label text-label-sm text-light-on-surface dark:text-dark-on-surface inline-flex items-center gap-gutter-xs">
+              <span class="material-symbols-outlined text-[15px]" aria-hidden="true">push_pin</span>
+              <span data-design-text-token="label-sm">Pin</span>
+            </button>
+            <button type="button" id="btn-copy-shot" class="px-gutter-md py-gutter-xs rounded-sm bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container font-label text-label-sm inline-flex items-center gap-gutter-xs">
+              <span class="material-symbols-outlined text-[15px]" aria-hidden="true">content_copy</span>
+              <span data-design-text-token="label-sm" id="copy-shot-label">Copy ⌘C</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Captured Screenshot Canvas Area -->
+        <div class="p-gutter-xl bg-light-surface-container dark:bg-dark-surface-container-lowest flex items-center justify-center">
+          <div class="w-full max-w-2xl rounded-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border border-light-outline-variant dark:border-dark-outline-variant p-gutter-lg flex flex-col gap-gutter-md">
+            <div class="flex items-center justify-between border-b border-light-outline-variant dark:border-dark-outline-variant pb-gutter-sm">
+              <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface">kestrel-worker · production.env</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm px-gutter-sm py-0.5 rounded-full bg-light-secondary-container dark:bg-dark-secondary-container text-light-on-secondary-container dark:text-dark-on-secondary-container">Auto-Redacted</span>
+            </div>
+
+            <div class="flex flex-col gap-gutter-sm font-mono text-mono-sm">
+              <div class="flex items-center justify-between px-gutter-md py-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container">
+                <span data-design-text-token="mono-sm" class="text-light-on-surface-variant dark:text-dark-on-surface-variant">WHISPERFLOW_API_KEY</span>
+                <span data-design-text-token="mono-sm" class="px-gutter-sm py-0.5 rounded-sm bg-light-surface-container dark:bg-dark-surface-container-high text-light-on-surface-variant dark:text-dark-on-surface-variant">sk_live_••••••••••••••••</span>
+              </div>
+
+              <!-- Highlighted Annotated Box -->
+              <div class="flex items-center justify-between px-gutter-md py-gutter-sm rounded bg-light-surface-container-low dark:bg-dark-surface-container border-2 border-light-primary dark:border-dark-tertiary">
+                <span data-design-text-token="mono-sm" class="text-light-on-surface dark:text-dark-on-surface">RESIDENT_MEMORY_FOOTPRINT</span>
+                <div class="flex items-center gap-gutter-sm">
+                  <span data-design-text-token="mono-sm" class="text-light-primary dark:text-dark-tertiary tabular-nums">11.4 MB · 0.2% CPU</span>
+                  <span class="material-symbols-outlined text-[16px] text-light-primary dark:text-dark-tertiary" aria-hidden="true">arrow_back</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Status Bar -->
+        <footer class="px-gutter-md py-gutter-xs bg-light-surface-container-low dark:bg-dark-surface-container-low border-t border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between">
+          <span id="annot-status" data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Arrow tool active · PII auto-blur applied</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Save ⌘S · OCR ^⌥⌘O</span>
+        </footer>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const toolBtns = document.querySelectorAll('.annot-tool-btn');
+      const status = document.getElementById('annot-status');
+      const copyBtn = document.getElementById('btn-copy-shot');
+      const copyLabel = document.getElementById('copy-shot-label');
+
+      toolBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          toolBtns.forEach((b) => {
+            b.classList.remove('bg-light-primary', 'dark:bg-dark-tertiary-container', 'text-light-on-primary', 'dark:text-dark-on-tertiary-container');
+            b.classList.add('bg-light-surface-container-lowest', 'dark:bg-dark-surface-container', 'text-light-on-surface-variant', 'dark:text-dark-on-surface-variant', 'border', 'border-light-outline-variant', 'dark:border-dark-outline-variant');
+          });
+          btn.classList.remove('bg-light-surface-container-lowest', 'dark:bg-dark-surface-container', 'text-light-on-surface-variant', 'dark:text-dark-on-surface-variant', 'border', 'border-light-outline-variant', 'dark:border-dark-outline-variant');
+          btn.classList.add('bg-light-primary', 'dark:bg-dark-tertiary-container', 'text-light-on-primary', 'dark:text-dark-on-tertiary-container');
+          const toolName = btn.querySelector('span:last-child').textContent;
+          status.textContent = toolName + ' tool active · PII auto-blur applied';
+        });
+      });
+
+      copyBtn.addEventListener('click', () => {
+        copyLabel.textContent = 'Copied';
+        setTimeout(() => {
+          copyLabel.textContent = 'Copy ⌘C';
+        }, 1000);
+      });
+    })();
+  </script>
+</body>
+</html>

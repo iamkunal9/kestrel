@@ -1,0 +1,21 @@
+[package]
+name = "kestrel-platform"
+description = "OS services behind platform-neutral APIs (ADR-0004). Only crate with #[cfg(target_os)] code."
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-channel.workspace = true
+log.workspace = true
+libc.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation.workspace = true
+objc2.workspace = true
+objc2-foundation.workspace = true
+objc2-app-kit.workspace = true
+
+[lints]
+workspace = true

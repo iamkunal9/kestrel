@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kestrel — Live Voice Dictation HUD</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" src="../../tailwind.config.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface-container dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface font-body antialiased">
+
+  <!-- macOS Dark Desktop -->
+  <div class="min-h-screen w-full flex flex-col bg-light-surface-container dark:bg-dark-surface-container-lowest">
+
+    <!-- macOS Top Menu Bar with Notch-Hugging Kestrel Micro-Pill -->
+    <header class="w-full px-gutter-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between select-none relative">
+      <nav aria-label="macOS system menu" class="h-8 flex items-center gap-gutter-lg">
+        <span class="material-symbols-outlined text-[16px] text-light-on-surface dark:text-dark-on-surface" aria-hidden="true">laptop_mac</span>
+        <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">Mail</span>
+        <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hidden sm:inline">File</span>
+        <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hidden sm:inline">Edit</span>
+        <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hidden sm:inline">Message</span>
+      </nav>
+
+      <!-- Center Physical MacBook Notch + Split Left/Right Kestrel Dictation Wings -->
+      <section
+        aria-label="Kestrel Notch Dictation HUD"
+        class="rounded-b-lg bg-light-surface dark:bg-dark-surface-container-low border-x border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center shadow-xl overflow-hidden"
+      >
+        <!-- Left Wing (beside notch): Kestrel Logo + Live Waveform -->
+        <div class="px-gutter-md py-gutter-xs flex items-center gap-gutter-md">
+          <span class="inline-flex items-center justify-center w-6 h-6 rounded-sm bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M4 17L12 4L20 9L13 12L17 20L10 15L4 17Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+            </svg>
+          </span>
+
+          <!-- Live Audio Waveform Bars -->
+          <div aria-hidden="true" class="flex items-center gap-gutter-xs">
+            <span class="w-1 h-2 rounded-full bg-light-primary dark:bg-dark-tertiary"></span>
+            <span class="w-1 h-4 rounded-full bg-light-primary dark:bg-dark-tertiary"></span>
+            <span class="w-1 h-5 rounded-full bg-light-primary dark:bg-dark-tertiary"></span>
+            <span class="w-1 h-3 rounded-full bg-light-primary dark:bg-dark-tertiary"></span>
+            <span class="w-1 h-4 rounded-full bg-light-primary dark:bg-dark-tertiary"></span>
+            <span class="w-1 h-2 rounded-full bg-light-primary dark:bg-dark-tertiary"></span>
+          </div>
+        </div>
+
+        <!-- Physical MacBook Camera Notch (dead zone — nothing rendered here) -->
+        <div
+          aria-hidden="true"
+          class="w-40 h-8 bg-light-primary dark:bg-dark-surface-container-lowest border-x border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-center"
+        >
+          <span class="w-2.5 h-2.5 rounded-full bg-light-surface-container dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant"></span>
+        </div>
+
+        <!-- Right Wing (beside notch): Timer + Esc -->
+        <div class="px-gutter-md py-gutter-xs flex items-center gap-gutter-md">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums">0:04</span>
+
+          <button
+            type="button"
+            aria-label="Cancel dictation"
+            class="px-gutter-xs py-0.5 rounded-sm bg-light-surface-container-low dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface"
+          >
+            <span data-design-text-token="mono-sm">Esc</span>
+          </button>
+        </div>
+      </section>
+
+      <div class="h-8 flex items-center gap-gutter-md">
+        <span class="material-symbols-outlined text-[15px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">wifi</span>
+        <span class="material-symbols-outlined text-[15px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">battery_full</span>
+        <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4 17L12 4L20 9L13 12L17 20L10 15L4 17Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Kestrel · Listening</span>
+        </span>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums">Fri Dec 18  12:54 PM</span>
+      </div>
+    </header>
+
+    <!-- Active App Window (Completely Unobstructed) -->
+    <main class="flex-1 w-full p-gutter-xl flex flex-col items-center justify-center">
+
+      <!-- Active Compose Window (shows where text will paste on fn release) -->
+      <section aria-label="Active email compose window" class="w-full max-w-3xl rounded-lg bg-light-surface dark:bg-dark-surface border border-light-outline-variant dark:border-dark-outline-variant shadow-xl overflow-hidden">
+        <div class="px-gutter-md py-gutter-sm bg-light-surface-container-low dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="w-3 h-3 rounded-full bg-light-error dark:bg-dark-error"></span>
+            <span class="w-3 h-3 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant"></span>
+            <span class="w-3 h-3 rounded-full bg-light-outline-variant dark:bg-dark-outline-variant"></span>
+            <span data-design-text-token="title-md" class="font-title text-title-md text-light-on-surface dark:text-dark-on-surface ml-gutter-sm">Re: API Latency Spike</span>
+          </div>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">To: sarah@acme.dev</span>
+        </div>
+
+        <div class="p-gutter-xl flex flex-col gap-gutter-md">
+          <p data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">
+            Hi Sarah,
+          </p>
+          <p data-design-text-token="body-md" class="text-body-md text-light-on-surface dark:text-dark-on-surface">
+            "The p99 latency spike on the Rust worker settled after we bumped the connection pool to 32."
+          </p>
+          <div class="rounded-md bg-light-surface-container-low dark:bg-dark-surface-container-low border border-light-primary dark:border-dark-tertiary p-gutter-md flex items-center justify-between gap-gutter-md">
+            <span data-design-text-token="body-md" class="text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant">Workspace stays 100% unobstructed — release fn to paste at cursor.</span>
+            <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-primary dark:text-dark-tertiary shrink-0">RAM-only buffer</span>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</body>
+</html>
