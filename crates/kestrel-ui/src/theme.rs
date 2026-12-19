@@ -109,17 +109,22 @@ pub struct Swatches {
     pub control_border: u32,
     pub text: u32,
     pub text_secondary: u32,
+    /// Selection, primary buttons, active chips.
     pub accent_fill: u32,
     pub on_accent: u32,
+    /// Links, live indicators, caret.
     pub accent_text: u32,
+    /// Strongest mark: checked boxes, focus.
+    pub strong: u32,
+    pub on_strong: u32,
     pub error: u32,
 }
 
 impl Swatches {
     /// Neutral macOS-style dark mode (measured system values: window #1E1E1E, labels at
     /// 85 % / 55 % white, separators 10 %). Elevation gets lighter as it rises.
-    pub fn dark(accent: u32) -> Self {
-        Self {
+    pub fn dark(accent: Option<u32>) -> Self {
+        let base = Self {
             canvas: 0x1E1E1E,
             sunken: 0x191919,
             card: 0x262626,
@@ -129,24 +134,43 @@ impl Swatches {
             control_border: 0x707070,
             text: 0xE3E3E3,
             text_secondary: 0x9C9C9C,
-            // Darken the accent for fills until white labels clear 4.5:1 (macOS does the
-            // same: selectedContentBackground #0059D1 for #007AFF).
-            accent_fill: ensure_contrast(accent, &[0xFFFFFF], 4.5, 0x000000),
-            on_accent: 0xFFFFFF,
-            // Lighten it for text and live indicators until it reads on every surface.
-            accent_text: ensure_contrast(
-                mix(accent, 0xFFFFFF, 0.2),
-                &[0x1E1E1E, 0x262626, 0x2E2E2E],
-                4.5,
-                0xFFFFFF,
-            ),
+            // Graphite (default): monochrome. Selection is a soft lighter pill, links read
+            // as primary text, the strongest mark is near-white (ADR-0047).
+            accent_fill: 0x454545,
+            on_accent: 0xF5F5F5,
+            accent_text: 0xE3E3E3,
+            strong: 0xE3E3E3,
+            on_strong: 0x1E1E1E,
             error: 0xFF453A,
+        };
+        match accent {
+            None => base,
+            Some(a) => Self {
+                // Darken the accent for fills until white labels clear 4.5:1 (macOS does
+                // the same: selectedContentBackground #0059D1 for #007AFF).
+                accent_fill: ensure_contrast(a, &[0xFFFFFF], 4.5, 0x000000),
+                on_accent: 0xFFFFFF,
+                accent_text: ensure_contrast(
+                    mix(a, 0xFFFFFF, 0.2),
+                    &[0x1E1E1E, 0x262626, 0x2E2E2E],
+                    4.5,
+                    0xFFFFFF,
+                ),
+                strong: ensure_contrast(
+                    mix(a, 0xFFFFFF, 0.2),
+                    &[0x1E1E1E, 0x262626, 0x2E2E2E],
+                    4.5,
+                    0xFFFFFF,
+                ),
+                on_strong: 0x1E1E1E,
+                ..base
+            },
         }
     }
 
     /// Apple light: #F5F5F7 canvas, white cards, #1D1D1F / #6E6E73 text.
-    pub fn light(accent: u32) -> Self {
-        Self {
+    pub fn light(accent: Option<u32>) -> Self {
+        let base = Self {
             canvas: 0xF5F5F7,
             sunken: 0xFFFFFF,
             card: 0xFFFFFF,
@@ -156,10 +180,24 @@ impl Swatches {
             control_border: 0x86868B,
             text: 0x1D1D1F,
             text_secondary: 0x636368,
-            accent_fill: ensure_contrast(accent, &[0xFFFFFF], 4.5, 0x000000),
+            // Graphite (default): ink-grey pills, near-black strongest mark.
+            accent_fill: 0x48484A,
             on_accent: 0xFFFFFF,
-            accent_text: ensure_contrast(accent, &[0xF5F5F7, 0xFFFFFF, 0xEDEDF0], 4.5, 0x000000),
+            accent_text: 0x1D1D1F,
+            strong: 0x1D1D1F,
+            on_strong: 0xFFFFFF,
             error: 0xD70015,
+        };
+        match accent {
+            None => base,
+            Some(a) => Self {
+                accent_fill: ensure_contrast(a, &[0xFFFFFF], 4.5, 0x000000),
+                on_accent: 0xFFFFFF,
+                accent_text: ensure_contrast(a, &[0xF5F5F7, 0xFFFFFF, 0xEDEDF0], 4.5, 0x000000),
+                strong: ensure_contrast(a, &[0xFFFFFF], 4.5, 0x000000),
+                on_strong: 0xFFFFFF,
+                ..base
+            },
         }
     }
 }
@@ -167,8 +205,8 @@ impl Swatches {
 impl Palette {
     pub fn from_swatches(s: &Swatches) -> Self {
         Self {
-            primary: c(s.accent_text),
-            on_primary: c(s.on_accent),
+            primary: c(s.strong),
+            on_primary: c(s.on_strong),
             secondary_container: c(s.selected),
             on_secondary_container: c(s.text),
             tertiary: c(s.accent_text),
@@ -191,11 +229,11 @@ impl Palette {
     }
 
     pub fn light() -> Self {
-        Self::from_swatches(&Swatches::light(DEFAULT_ACCENT))
+        Self::from_swatches(&Swatches::light(None))
     }
 
     pub fn dark() -> Self {
-        Self::from_swatches(&Swatches::dark(DEFAULT_ACCENT))
+        Self::from_swatches(&Swatches::dark(None))
     }
 }
 
@@ -260,7 +298,11 @@ impl Theme {
     }
 
     /// Resolve with the user's macOS accent colour.
-    pub fn resolve_with_accent(mode: ThemeMode, system: WindowAppearance, accent: u32) -> Self {
+    pub fn resolve_with_accent(
+        mode: ThemeMode,
+        system: WindowAppearance,
+        accent: Option<u32>,
+    ) -> Self {
         let mut t = Self::resolve(mode, system);
         t.colors = Palette::from_swatches(&if t.is_dark {
             Swatches::dark(accent)
@@ -271,9 +313,7 @@ impl Theme {
     }
 
     pub fn install(mode: ThemeMode, cx: &mut App) {
-        let accent = cx
-            .try_global::<SystemAccent>()
-            .map_or(DEFAULT_ACCENT, |a| a.0);
+        let accent = cx.try_global::<SystemAccent>().map(|a| a.0);
         let theme = Self::resolve_with_accent(mode, cx.window_appearance(), accent);
         cx.set_global(theme);
     }
@@ -303,9 +343,17 @@ mod contrast_tests {
     /// (4.5:1 text, 3:1 controls), in both appearances, for common macOS accents.
     #[test]
     fn palettes_pass_wcag_aa() {
-        // Blue, purple, pink, red, orange, yellow, green, graphite.
+        // Default graphite (None), then blue, purple, pink, red, orange, yellow, green, graphite.
         let accents = [
-            0x007AFF, 0x953D96, 0xF74F9E, 0xE0383E, 0xF7821B, 0xFCB827, 0x62BA46, 0x8C8C8C,
+            None,
+            Some(0x007AFF),
+            Some(0x953D96),
+            Some(0xF74F9E),
+            Some(0xE0383E),
+            Some(0xF7821B),
+            Some(0xFCB827),
+            Some(0x62BA46),
+            Some(0x8C8C8C),
         ];
         for accent in accents {
             for (name, s) in [
@@ -326,17 +374,29 @@ mod contrast_tests {
                     );
                     assert!(
                         contrast(s.accent_text, bg) >= 4.5,
-                        "{name} accent text {accent:06X} on {bg:06X}"
+                        "{name} accent text {accent:?} on {bg:06X}"
                     );
                 }
                 assert!(
                     contrast(s.on_accent, s.accent_fill) >= 4.5,
-                    "{name} label on accent {accent:06X}"
+                    "{name} label on accent {accent:?}"
+                );
+                assert!(
+                    contrast(s.on_strong, s.strong) >= 4.5,
+                    "{name} mark on strong {accent:?}"
+                );
+                assert!(
+                    contrast(s.strong, s.card) >= 3.0,
+                    "{name} strong vs card {accent:?}"
+                );
+                assert!(
+                    contrast(s.on_accent, s.accent_fill) >= 4.5,
+                    "{name} pill label {accent:?}"
                 );
             }
         }
         // The default blue keeps button labels at AA body-text contrast.
-        assert!(contrast(0xFFFFFF, Swatches::dark(DEFAULT_ACCENT).accent_fill) >= 4.5);
+        assert!(contrast(0xFFFFFF, Swatches::dark(Some(DEFAULT_ACCENT)).accent_fill) >= 4.5);
     }
 
     #[test]

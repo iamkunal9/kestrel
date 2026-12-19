@@ -98,13 +98,17 @@ pub fn choice_card(t: &Theme, id: impl Into<ElementId>, selected: bool) -> State
         .id(id)
         .flex_1()
         .rounded(radius::MD)
-        .border(if selected { px(2.) } else { HAIRLINE })
+        .border(HAIRLINE)
         .border_color(if selected {
-            t.colors.primary
+            t.colors.outline
         } else {
             t.colors.outline_variant
         })
-        .bg(t.colors.surface_container_low)
+        .bg(if selected {
+            t.colors.surface_container_high
+        } else {
+            t.colors.surface_container_low
+        })
         .p(space::SM)
         .flex()
         .flex_col()
@@ -279,9 +283,9 @@ pub fn checkbox(t: &Theme, checked: bool, enabled: bool) -> Div {
         .items_center()
         .justify_center()
         .when(checked, |d| {
-            d.bg(c.accent)
-                .border_color(c.accent)
-                .child(icon("check", 12., c.on_accent))
+            d.bg(c.primary)
+                .border_color(c.primary)
+                .child(icon("check", 12., c.on_primary))
         })
         .when(!checked, |d| d.border_color(c.outline))
         .when(!enabled, |d| d.opacity(0.4))

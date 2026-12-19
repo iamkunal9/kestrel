@@ -25,6 +25,8 @@ pub struct Settings {
     pub appearance: Appearance,
     /// "Show live CPU and RAM telemetry in popover header".
     pub show_metrics: bool,
+    /// Tint selection and buttons with the macOS accent colour (default: neutral graphite).
+    pub use_system_accent: bool,
     pub launch_at_login: bool,
     /// First-run welcome window was shown (ADR-0039).
     pub onboarded: bool,
@@ -42,6 +44,7 @@ impl Default for Settings {
             version: SCHEMA_VERSION,
             appearance: Appearance::System,
             show_metrics: true,
+            use_system_accent: false,
             launch_at_login: false,
             onboarded: false,
             disabled_modules: Vec::new(),
@@ -91,6 +94,7 @@ impl Settings {
         }
         field!(appearance);
         field!(show_metrics);
+        field!(use_system_accent);
         field!(launch_at_login);
         field!(onboarded);
         field!(disabled_modules);

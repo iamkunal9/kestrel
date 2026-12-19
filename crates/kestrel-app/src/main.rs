@@ -64,13 +64,7 @@ fn main() {
             let settings = AppSettings::load(kestrel_platform::data_dir().join("settings.json"));
             let mode = theme_mode(settings.settings.appearance);
             cx.set_global(settings);
-            // Follow the user's macOS accent colour (ADR-0046).
-            cx.set_global(kestrel_ui::theme::AccentSource(
-                kestrel_platform::system_accent,
-            ));
-            if let Some(accent) = kestrel_platform::system_accent() {
-                cx.set_global(kestrel_ui::theme::SystemAccent(accent));
-            }
+            apply_accent_setting(cx);
             kestrel_ui::init(mode, cx);
 
             let mut registry = ModuleRegistry::default();
@@ -177,6 +171,26 @@ fn reexec_with_space_efficient_malloc() {
         .exec();
     // Only reached if exec failed; carry on with the default allocator settings.
     eprintln!("kestrel: re-exec for MallocSpaceEfficient failed: {err}");
+}
+
+/// Neutral graphite by default; the macOS accent colour only when the user opts in
+/// (ADR-0046, ADR-0047).
+pub fn apply_accent_setting(cx: &mut App) {
+    use kestrel_ui::theme::{AccentSource, SystemAccent};
+    let wanted = kestrel_module_api::settings_ref(cx).is_some_and(|s| s.use_system_accent);
+    if wanted {
+        cx.set_global(AccentSource(kestrel_platform::system_accent));
+        if let Some(accent) = kestrel_platform::system_accent() {
+            cx.set_global(SystemAccent(accent));
+        }
+    } else {
+        if cx.has_global::<AccentSource>() {
+            cx.remove_global::<AccentSource>();
+        }
+        if cx.has_global::<SystemAccent>() {
+            cx.remove_global::<SystemAccent>();
+        }
+    }
 }
 
 /// ⌥Space: open under the menu-bar icon, or centred on the main display if the icon is

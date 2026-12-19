@@ -283,6 +283,26 @@ impl SettingsWindow {
                     })
                 },
             ))
+            .child(
+                list_group(t).child(
+                    div()
+                        .id("toggle-accent")
+                        .cursor_pointer()
+                        .on_click(|_, _, cx| {
+                            update_settings(cx, |s| s.use_system_accent = !s.use_system_accent);
+                            crate::apply_accent_setting(cx);
+                            Theme::refresh(cx);
+                        })
+                        .child(
+                            row(
+                                true,
+                                "Use system accent colour",
+                                Some("Off: neutral graphite. On: selection and buttons follow System Settings › Appearance"),
+                            )
+                            .child(checkbox(t, s.use_system_accent, true)),
+                        ),
+                ),
+            )
             .child(section_title(t, "System & Menu Bar"))
             .child(
                 list_group(t)
@@ -437,7 +457,7 @@ impl SettingsWindow {
                                 cx.notify();
                             }))
                             .child(keycap(t, shown).when(recording, |k| {
-                                k.border_color(c.primary).text_color(c.on_surface)
+                                k.border_color(c.outline).text_color(c.on_surface)
                             })),
                     )
             },

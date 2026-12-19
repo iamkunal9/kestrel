@@ -45,7 +45,8 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0043](0043-clipboard-hardening-text-cap-log-recovery-keychain-retry.md) | Clipboard hardening: 8 MB text cap, log resync with backups, Keychain retry, event-driven watcher | Accepted | 2026-12-19 |
 | [0044](0044-capture-save-fallback-shared-base-buffer-ocr-process-group.md) | Capture robustness: capture timeout, atomic saves with Desktop fallback, one shared base buffer, OCR helper process group | Accepted | 2026-12-19 |
 | [0045](0045-malloc-space-efficient-single-instance-logs.md) | Runtime hygiene: `MallocSpaceEfficient`, one instance per user, file log + crash record | Accepted | 2026-12-19 |
-| [0046](0046-macos-native-palette-system-accent.md) | macOS-native neutral palette that follows the system accent colour | Accepted | 2026-12-19 |
+| [0046](0046-macos-native-palette-system-accent.md) | macOS-native neutral palette that follows the system accent colour | Accepted (accent made opt-in by 0047) | 2026-12-19 |
+| [0047](0047-graphite-default-accent-opt-in.md) | Neutral graphite by default; system accent colour is opt-in | Accepted | 2026-12-19 |
 
 ## Known decisions without an ADR yet
 - Closed-lid keep-awake (needs a privileged helper: `SMAppService.daemon` or sudoers rule for `pmset -a disablesleep`, plus a crash-safe watchdog) — out of v1 per ADR-0017.

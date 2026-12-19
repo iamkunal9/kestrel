@@ -1,6 +1,6 @@
 # 0046. macOS-native neutral palette that follows the system accent colour
 
-- **Status:** Accepted
+- **Status:** Accepted (accent made opt-in by 0047)
 - **Date:** 2026-12-19
 - **Supersedes:** 0006 (colour tokens only; type, spacing, radii and motion from DESIGN.md stay)
 

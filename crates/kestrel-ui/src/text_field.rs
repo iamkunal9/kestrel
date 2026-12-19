@@ -143,7 +143,7 @@ impl Render for TextField {
             .bg(c.surface_container_lowest)
             .border(HAIRLINE)
             .border_color(if focused {
-                c.primary
+                c.outline
             } else {
                 c.outline_variant
             })
