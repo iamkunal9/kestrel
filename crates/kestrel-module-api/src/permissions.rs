@@ -8,7 +8,7 @@
 //! Action paths that must be exact (starting dictation, capturing) still call
 //! `kestrel_platform::permissions::check` directly.
 
-use gpui::{App, AppContext, Global, Task};
+use gpui::{App, AppContext, BorrowAppContext, Global, Task};
 use kestrel_platform::{Permission, PermissionState, permissions};
 
 const ALL: [Permission; 4] = [
@@ -19,7 +19,7 @@ const ALL: [Permission; 4] = [
 ];
 
 #[derive(Default)]
-struct PermissionCache {
+pub struct PermissionCache {
     states: Vec<(Permission, PermissionState)>,
     refreshing: Option<Task<()>>,
 }
@@ -49,14 +49,26 @@ pub fn refresh_permissions(cx: &mut App) {
             .background_spawn(async { ALL.iter().map(|p| (*p, permissions::check(*p))).collect() })
             .await;
         cx.update(|cx| {
-            let cache = cx.default_global::<PermissionCache>();
-            let changed = cache.states != states;
-            cache.states = states;
-            cache.refreshing = None;
+            let changed = cx.default_global::<PermissionCache>().states != states;
+            // `update_global` notifies `on_permissions_changed` observers (e.g. the voice
+            // module starting its fn monitor at launch, when no window is open yet).
+            cx.update_global::<PermissionCache, _>(|cache, _| {
+                cache.states = states;
+                cache.refreshing = None;
+            });
             if changed {
                 cx.refresh_windows();
             }
         });
     });
     cx.default_global::<PermissionCache>().refreshing = Some(task);
+}
+
+/// Run `f` whenever a refresh lands (states may or may not have changed).
+pub fn on_permissions_changed(
+    cx: &mut App,
+    mut f: impl FnMut(&mut App) + 'static,
+) -> gpui::Subscription {
+    cx.default_global::<PermissionCache>();
+    cx.observe_global::<PermissionCache>(move |cx| f(cx))
 }

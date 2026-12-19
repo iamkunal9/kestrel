@@ -241,6 +241,9 @@ struct DownloadEntry {
 #[derive(Default)]
 pub struct Voice {
     active: bool,
+    /// Starts the fn monitor once cached permission states arrive (launch has no window
+    /// to re-render; review 2026-12-19).
+    perm_watch: Option<gpui::Subscription>,
     phase: Phase,
     press: Press,
     epoch: u64,
@@ -275,6 +278,8 @@ fn voice(cx: &mut App) -> &mut Voice {
 
 pub fn activate(cx: &mut App) {
     voice(cx).active = true;
+    let sub = kestrel_module_api::permissions::on_permissions_changed(cx, ensure_fn_monitor);
+    voice(cx).perm_watch = Some(sub);
     ensure_fn_monitor(cx);
     refresh_speech(cx);
 }
@@ -283,6 +288,7 @@ pub fn suspend(cx: &mut App) {
     cancel(cx);
     let v = voice(cx);
     v.active = false;
+    v.perm_watch = None;
     v.monitor = None;
     v.fn_task = None;
     v.unload_task = None;
