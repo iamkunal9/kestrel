@@ -4,7 +4,7 @@ Researched 2026-12-19 on macOS 27.0.1 (Apple Silicon MacBook Air with a notch, 1
 
 **Legend:** **[M]** = I measured it on this machine. **[R]** = I read it in a live source, linked inline. Everything else is a recommendation or an estimate, labelled as such.
 
-Prototype code used for the measurements lives in `/tmp/kestrel-hello` (outside the repo): `src/main.rs` (hello world), `src/bin/tray.rs` (status item + anchored popover), `src/bin/hud.rs` (notch HUD), `src/bin/fonts.rs` (bundled fonts).
+Prototype code used for the measurements was a scratch crate outside the repo (not committed): `src/main.rs` (hello world), `src/bin/tray.rs` (status item + anchored popover), `src/bin/hud.rs` (notch HUD), `src/bin/fonts.rs` (bundled fonts).
 
 ---
 

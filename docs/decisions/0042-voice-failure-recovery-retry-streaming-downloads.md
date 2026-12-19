@@ -5,7 +5,7 @@
 - **Amends:** 0034 (audio retention after a failed transcription), 0021/0032 (model download transport)
 
 ## Context
-Systems review M7 and M10 (systems review, code reading):
+Systems review M7 and M10 (`docs/reviews/2026-12-19-systems-review.md`, code reading):
 - **Downloads.** `http_send` had a wall-clock deadline of timeout + 5 s for the whole request, and models asked for 16 MB Range chunks with a 120 s timeout, written only after the chunk completed. Below ~1 Mbit/s every chunk was cancelled at 125 s and thrown away, so the 574 MB model never progressed. The body existed twice in memory (`NSData` + `Vec`). Any network error aborted with no retry, and a server ignoring `Range` would have had the whole file buffered and spliced into a resumed `.part`.
 - **Transcription failures.** ADR-0034 drops the PCM "right after transcription". When the engine fails (cloud network error, Apple asset download inside the 30 s finish timeout, a whisper model missing), the user loses what they said and must repeat it. The legacy `SFSpeechRecognizer` session also kept running after its timeout.
 
@@ -42,6 +42,6 @@ Systems review M7 and M10 (systems review, code reading):
 - Users ask for a longer retry window or for retry after relaunch.
 
 ## Sources
-- systems review M7, M10, L7.
+- `docs/reviews/2026-12-19-systems-review.md` M7, M10, L7.
 - Apple: `NSURLSessionDataDelegate`, `NSURLRequest.timeoutInterval` (idle-based), `NSURLSessionConfiguration.timeoutIntervalForRequest`.
 - Measured here: `http_stream` against Hugging Face, 300 KB Range in pieces, early stop; `downloads_resumes_and_verifies_tiny` (32 MB, seeded partial, streamed resume + SHA-256) in 3.8 s.

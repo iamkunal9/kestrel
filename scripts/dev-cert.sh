@@ -3,9 +3,18 @@
 # (ADR-0036). A stable identity keeps TCC grants (Accessibility, Screen Recording,
 # Microphone) valid across rebuilds; ad-hoc signatures change on every build.
 #
-#   KESTREL_KEYCHAIN           keychain to import into (default: login keychain)
-#   KESTREL_KEYCHAIN_PASSWORD  its password, to allow codesign to use the key without a
-#                              dialog (asked interactively when on a terminal)
+#   KESTREL_KEYCHAIN   keychain to import into (default: login keychain)
+#
+# Keychain access is kept to the minimum codesign needs (ADR-0063):
+# - The key is imported non-extractable (-x) with only /usr/bin/codesign in its access
+#   list (-T). Nothing else, including the `security` tool, may use it without asking.
+# - The script no longer runs `security set-key-partition-list`, asks for or accepts the
+#   keychain password. That command matched every signing-capable private key in the
+#   keychain (`-s` with no label filter), so it also rewrote the partition lists of
+#   unrelated keys, and it put the password in process arguments or shell history.
+# - If macOS still asks "codesign wants to sign using key … in your keychain" the first
+#   time scripts/bundle.sh runs, enter the password and click "Always Allow". That
+#   changes this one key's access, nothing else.
 set -euo pipefail
 NAME="Kestrel Dev"
 KEYCHAIN=${KESTREL_KEYCHAIN:-$HOME/Library/Keychains/login.keychain-db}
@@ -34,27 +43,12 @@ P12_PASS=kestrel-dev
 openssl pkcs12 -export -name "$NAME" -inkey "$TMP/key.pem" -in "$TMP/cert.pem" \
   -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 \
   -passout "pass:$P12_PASS" -out "$TMP/dev.p12"
-security import "$TMP/dev.p12" -k "$KEYCHAIN" -P "$P12_PASS" -f pkcs12 \
-  -T /usr/bin/codesign -T /usr/bin/security
+# The p12 passphrase is a throwaway for this temp file, not a secret.
+security import "$TMP/dev.p12" -k "$KEYCHAIN" -P "$P12_PASS" -f pkcs12 -x \
+  -T /usr/bin/codesign
 echo "imported \"$NAME\" into $KEYCHAIN"
 
-# macOS also checks the key's partition list; without this codesign shows an
-# "allow access" dialog on first use (click "Always Allow" once if you skip it).
-PASS=${KESTREL_KEYCHAIN_PASSWORD:-}
-if [[ -z $PASS && -t 0 ]]; then
-  read -r -s -p "Keychain password (to let codesign use the key without a dialog; Enter to skip): " PASS
-  echo
-fi
-if [[ -n $PASS ]]; then
-  security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PASS" "$KEYCHAIN" >/dev/null
-  echo "codesign may use the key without prompting"
-else
-  cat <<EOF
-Next step needs your keychain password, run it yourself:
-  security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k '<login password>' "$KEYCHAIN"
-or click "Always Allow" the first time scripts/bundle.sh signs.
-EOF
-fi
+echo "the first signing may show a keychain prompt: click \"Always Allow\" (this key only)"
 
 # The certificate is not trusted as a root, so `security find-identity -v` omits it;
 # codesign still signs with it and the designated requirement (identifier + leaf

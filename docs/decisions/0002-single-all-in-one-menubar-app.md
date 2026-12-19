@@ -32,4 +32,4 @@ Ship one process, one status item ("command deck" popover) hosting feature modul
 - A module needs a privileged helper or heavy dependency (e.g. a large local speech model) that should run out-of-process for stability or memory.
 
 ## Sources
-- User request (2026-12-19). Reference screenshots: `design/stitch/uploads/*.png`.
+- User request (2026-12-19). Reference screenshots of Amphetamine, Shottr and Wispr Flow menus (not redistributed).

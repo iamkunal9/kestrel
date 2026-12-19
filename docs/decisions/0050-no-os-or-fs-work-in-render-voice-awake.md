@@ -5,8 +5,8 @@
 - **Amends:** 0041 (fn tap), 0042 (streaming downloads)
 
 ## Context
-Two performance reviews of `3e846d0` (perf review A, perf review B) found the following in the voice and keep-awake modules. GPUI re-runs a window's `render` on every scroll event, so anything slow in `render` slows scrolling.
-- `dictation::ensure_fn_monitor` ran from the voice card's and the voice pane's `render`. When the tap failed to start, every frame retried it: a thread spawn plus a blocking main-thread handshake while that thread made two TCC calls of about 10 ms each. Reviewer A measured a popover `render` p50 of 8.8 ms and a Voice pane max of 290 ms, with one warning logged per frame.
+Two performance reviews of `3e846d0` (`docs/reviews/2026-12-19-perf-review-a.md`, `docs/reviews/2026-12-19-perf-review-b.md`) found the following in the voice and keep-awake modules. GPUI re-runs a window's `render` on every scroll event, so anything slow in `render` slows scrolling.
+- `dictation::ensure_fn_monitor` ran from the voice card's and the voice pane's `render`. When the tap failed to start, every frame retried it: a thread spawn plus a blocking main-thread handshake while that thread made two TCC calls of about 10 ms each. Review A measured a popover `render` p50 of 8.8 ms and a Voice pane max of 290 ms, with one warning logged per frame.
 - `FnKeyMonitor::start` blocked the main thread for that handshake at activation, right after launch.
 - The voice HUD redrew from a 50 ms GPUI timer: 140.8 interrupt wakeups/s and 2.5 % CPU (release build, `KESTREL_OPEN=voice-hud`, 10 s, `proc_pid_rusage`).
 - The Voice pane ran 6 `stat` calls per frame, rebuilt the models-folder label from `$HOME` per frame, and re-read CFPreferences and the backup file when its 2 s cache expired. "Take over" and "Restore" left the old value showing for up to 2 s.
@@ -52,5 +52,5 @@ Two performance reviews of `3e846d0` (perf review A, perf review B) found the fo
 - HUD CPU while dictating matters more than smooth bars: drop to 10–15 fps.
 
 ## Sources
-- perf review A S2, #2, #5, #6; perf review B S1, S4, E2, A2.
+- `docs/reviews/2026-12-19-perf-review-a.md` S2, #2, #5, #6; `docs/reviews/2026-12-19-perf-review-b.md` S1, S4, E2, A2.
 - `gpui-0.3.0/src/window.rs` (`on_next_frame`, `request_animation_frame`, frame pacing); `gpui_platform_apple-0.3.0/src/display_link.rs` (demand-driven `CADisplayLink`).

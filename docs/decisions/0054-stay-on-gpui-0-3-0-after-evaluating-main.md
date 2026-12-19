@@ -48,7 +48,7 @@ Keep `gpui` and `gpui_platform` at `=0.3.0` from crates.io. Compare builds by in
 - **What:** Carry our own GPUI changes.
 - **Pros:** Could ship a fix before upstream does.
 - **Cons:** There is no fix to carry. Profiling found no bug or single hot spot.
-- **Why not:** The change that would help, replaying a clean view at a new origin while scrolling, is an architecture feature. GPUI's CONTRIBUTING.md requires a discussion first; a draft is in `/tmp/gpui-discussion-draft.md`.
+- **Why not:** The change that would help, replaying a clean view at a new origin while scrolling, is an architecture feature. GPUI's CONTRIBUTING.md requires a discussion first; it is open as https://github.com/zed-industries/gpui/discussions/864.
 
 ### Option C — Resolve each div's style once per frame instead of three times, in a fork or upstream PR
 - **What:** `Interactivity::compute_style_internal` runs in `request_layout`, `prepaint` and `paint`: 465 calls per frame for 155 divs.
@@ -69,5 +69,5 @@ Keep `gpui` and `gpui_platform` at `=0.3.0` from crates.io. Compare builds by in
 
 ## Sources
 - GPUI `main` `b3503fcd910f715554969a4750b737d0d81e1654`; PR #648; `crates/gpui/src/window/replay.rs` (`ViewCacheKey`), `release_notes/breaking/image-decoder.md`; https://github.com/zed-industries/gpui/blob/main/CONTRIBUTING.md
-- Bench output of 2026-12-20 (`KESTREL_SCROLL_BENCH=1|static|reuse`, `proc_pid_rusage` `RUSAGE_INFO_V6`); migration patch `/tmp/kgp/gpui-main-migration.patch`; phase timers on branch `kestrel/instrument` of the local clone `/tmp/gpui-src`.
+- Bench output of 2026-12-20 (`KESTREL_SCROLL_BENCH=1|static|reuse`, `proc_pid_rusage` `RUSAGE_INFO_V6`); a local migration patch and phase timers in a local GPUI clone (scratch, not committed).
 - Upstream discussion: https://github.com/zed-industries/gpui/discussions/864

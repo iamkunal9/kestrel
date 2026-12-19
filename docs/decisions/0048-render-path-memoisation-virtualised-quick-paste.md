@@ -5,7 +5,7 @@
 - **Amends:** 0012, 0018
 
 ## Context
-GPUI re-runs a window root's `render` on every scroll event, every `refresh_windows` and every telemetry tick. Two performance reviews (Reviewer A and Reviewer C, 2026-12-19) found work in those renders that does not belong there:
+GPUI re-runs a window root's `render` on every scroll event, every `refresh_windows` and every telemetry tick. Two performance reviews (A and B, 2026-12-19) found work in those renders that does not belong there:
 - Quick paste cloned up to 100 `Clip`s (each up to 16 KB of text) per render, built all 100 rows, re-collected 4,000 preview characters per frame, and called `permissions::check` (a TCC round-trip) per render.
 - The popover rebuilt and fuzzy-scored 200 feed items per module twice per key press; `fuzzy::score` re-lowercased the query for every candidate.
 - `ModuleRegistry::enabled` and the module settings accessors cloned the whole `Settings` and re-parsed JSON several times per frame.
@@ -38,7 +38,7 @@ Renders read state that is computed when it changes, never per frame:
 ### Option A — Virtualise the popover feed and search results too
 - **What:** `uniform_list` for the 20-row feed and 8-row results.
 - **Pros:** Uniform approach.
-- **Cons:** More code for lists that never exceed 20 rows; Reviewer A measured 0.3–0.45 ms renders with 20 rows.
+- **Cons:** More code for lists that never exceed 20 rows; Review A measured 0.3–0.45 ms renders with 20 rows.
 - **Why not:** No measurable gain at that size.
 
 ### Option B — Cache typed settings in each module's own global
@@ -47,7 +47,7 @@ Renders read state that is computed when it changes, never per frame:
 - **Cons:** Every module re-implements invalidation and misses edits made through `update_settings` directly.
 - **Why not:** One cache cleared in `update_settings` is correct by construction.
 
-### Option C — Split every window into many cached child views (Reviewer C S3, full form)
+### Option C — Split every window into many cached child views (review B S3, full form)
 - **What:** Separate cached entities for the sidebar, deck, list and preview.
 - **Pros:** Smallest possible redraw per event.
 - **Cons:** GPUI dirties every ancestor of a notified view, so the root always redraws; cached children need definite sizes; much more plumbing.
@@ -63,5 +63,5 @@ Renders read state that is computed when it changes, never per frame:
 - History limits grow past ~1,000 clips (search itself becomes the cost).
 
 ## Sources
-- perf review A (S4, findings 7–9, 11), perf review B (S1–S4, A1), 2026-12-19.
+- `docs/reviews/2026-12-19-perf-review-a.md` (S4, findings 7–9, 11), `docs/reviews/2026-12-19-perf-review-b.md` (S1–S4, A1), 2026-12-19.
 - `gpui-0.3.0/src/view.rs` (`Entity::cached`, `prepaint_view`), `src/window.rs` (`mark_view_dirty`), `src/elements/uniform_list.rs`.
