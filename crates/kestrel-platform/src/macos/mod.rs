@@ -2,16 +2,20 @@ mod displays;
 pub mod fn_tap;
 pub mod hotkeys;
 pub mod input;
+pub mod login;
 mod metrics;
 pub mod overlay;
 pub mod permissions;
 mod power;
 mod status_item;
+pub mod watch;
 
 pub use displays::displays;
 pub use metrics::process_sample;
 pub use power::AwakeAssertion;
+pub use power::{PowerSourceWatch, battery};
 pub use status_item::StatusItem;
+pub use status_item::set_active as set_status_item_active;
 
 pub fn data_dir() -> std::path::PathBuf {
     std::env::var_os("HOME")

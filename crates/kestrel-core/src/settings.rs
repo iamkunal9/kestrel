@@ -26,6 +26,8 @@ pub struct Settings {
     /// "Show live CPU and RAM telemetry in popover header".
     pub show_metrics: bool,
     pub launch_at_login: bool,
+    /// First-run welcome window was shown (ADR-0039).
+    pub onboarded: bool,
     /// Module ids the user switched off.
     pub disabled_modules: Vec<String>,
     /// User-chosen global shortcuts, hotkey id → chord ("cmd-shift-v"); "" disables.
@@ -41,6 +43,7 @@ impl Default for Settings {
             appearance: Appearance::System,
             show_metrics: true,
             launch_at_login: false,
+            onboarded: false,
             disabled_modules: Vec::new(),
             hotkeys: BTreeMap::new(),
             modules: BTreeMap::new(),

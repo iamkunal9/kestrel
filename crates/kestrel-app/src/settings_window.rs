@@ -306,14 +306,7 @@ impl SettingsWindow {
                                 )),
                             ),
                     )
-                    .child(
-                        row(
-                            false,
-                            "Launch Kestrel at login",
-                            Some("Needs the signed app bundle · Phase 5"),
-                        )
-                        .child(checkbox(t, s.launch_at_login, false)),
-                    )
+                    .child(crate::login_item::row(t, false, cx))
                     .child(
                         row(
                             false,

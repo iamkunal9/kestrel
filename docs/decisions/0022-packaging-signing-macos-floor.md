@@ -1,6 +1,6 @@
 # 0022. Packaging with `scripts/bundle.sh`, stable signing, notarization; arm64-only, macOS 14 floor
 
-- **Status:** Accepted
+- **Status:** Accepted (bundle id and signing fallback recorded in 0036)
 - **Date:** 2026-12-19
 
 ## Context

@@ -66,6 +66,7 @@ impl StatusItem {
         // SAFETY: plain NSObject init on a freshly allocated instance.
         let target: Retained<StatusTarget> = unsafe { msg_send![super(target), init] };
         if let Some(button) = item.button(mtm) {
+            BUTTON.with(|b| *b.borrow_mut() = objc2::rc::Weak::from_retained(&button));
             match template_image(config.icon_svg) {
                 Some(img) => button.setImage(Some(&img)),
                 None => button.setTitle(&NSString::from_str("K")),
@@ -111,4 +112,26 @@ fn template_image(svg: &[u8]) -> Option<Retained<NSImage>> {
     img.setSize(NSSize::new(18.0, 18.0));
     img.setTemplate(true);
     Some(img)
+}
+
+thread_local! {
+    static BUTTON: std::cell::RefCell<objc2::rc::Weak<objc2_app_kit::NSStatusBarButton>> =
+        std::cell::RefCell::new(objc2::rc::Weak::default());
+}
+
+/// Tint the menu-bar icon with the system accent colour while something is active
+/// (e.g. a Keep Awake session). Main thread only; a no-op before `install`.
+pub fn set_active(active: bool) {
+    let Some(button) = BUTTON.with(|b| b.borrow().load()) else {
+        return;
+    };
+    let color: Option<Retained<AnyObject>> = if active {
+        objc2::runtime::AnyClass::get(c"NSColor")
+            // SAFETY: +[NSColor controlAccentColor] is a plain class getter.
+            .map(|cls| unsafe { msg_send![cls, controlAccentColor] })
+    } else {
+        None
+    };
+    // SAFETY: -[NSButton setContentTintColor:] accepts nil to reset.
+    let _: () = unsafe { msg_send![&button, setContentTintColor: color.as_deref()] };
 }

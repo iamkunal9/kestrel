@@ -334,3 +334,101 @@ mod tests {
         assert!(b.cpu_percent_since(&a) >= 0.0);
     }
 }
+
+// ---------------------------------------------------------------- login item (ADR-0037)
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginItemStatus {
+    Enabled,
+    Disabled,
+    /// Registered, but the user must allow it in System Settings › Login Items.
+    RequiresApproval,
+    /// Not running from a signed app bundle (e.g. `cargo run`), or the OS refused.
+    Unavailable,
+}
+
+pub mod login_item {
+    use super::*;
+    pub fn status() -> LoginItemStatus {
+        imp::login::status()
+    }
+    /// Register or unregister the running app as a login item.
+    pub fn set(enabled: bool) -> Result<(), PlatformError> {
+        imp::login::set(enabled)
+    }
+    pub fn open_settings() {
+        imp::login::open_settings()
+    }
+    /// The running app's bundle id, `None` when not launched from a bundle.
+    pub fn bundle_id() -> Option<String> {
+        imp::login::bundle_id()
+    }
+}
+
+// ---------------------------------------------------------------- keep-awake triggers (ADR-0038)
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BatteryReading {
+    pub on_battery: bool,
+    pub percent: u8,
+}
+
+/// Internal battery state; `None` on Macs without a battery.
+pub fn battery() -> Option<BatteryReading> {
+    imp::battery()
+}
+
+/// Sends `()` whenever a power source changes (percent, AC ↔ battery). Event-driven;
+/// stops when dropped.
+pub struct PowerSourceWatch(#[allow(dead_code)] imp::PowerSourceWatch);
+
+impl PowerSourceWatch {
+    pub fn start(events: async_channel::Sender<()>) -> Result<Self, PlatformError> {
+        imp::PowerSourceWatch::start(events).map(Self)
+    }
+}
+
+/// A GUI app (by bundle id) launched or quit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppEvent {
+    Launched(String),
+    Terminated(String),
+}
+
+/// Observes app launches/quits while alive (no polling).
+pub struct AppWatch(#[allow(dead_code)] imp::watch::AppWatch);
+
+impl AppWatch {
+    pub fn start(events: async_channel::Sender<AppEvent>) -> Self {
+        Self(imp::watch::AppWatch::start(events))
+    }
+}
+
+pub mod files {
+    use super::*;
+    /// Short names of all running processes (for CLI triggers like `cargo`).
+    pub fn process_names() -> Vec<String> {
+        imp::watch::process_names()
+    }
+    /// Native open panel; the chosen path (or `None`) arrives on the receiver.
+    pub fn choose_path(
+        prompt: &str,
+        directory: Option<&std::path::Path>,
+        files: bool,
+        folders: bool,
+    ) -> async_channel::Receiver<Option<PathBuf>> {
+        imp::watch::choose_path(prompt, directory, files, folders)
+    }
+    pub fn bundle_id_at(path: &std::path::Path) -> Option<String> {
+        imp::watch::bundle_id_at(path)
+    }
+    /// Display name of an installed app from its bundle id.
+    pub fn app_name(bundle_id: &str) -> Option<String> {
+        imp::watch::app_name(bundle_id)
+    }
+}
+
+/// Tint the menu-bar icon while a session is active.
+pub fn set_status_item_active(active: bool) {
+    imp::set_status_item_active(active)
+}

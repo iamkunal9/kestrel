@@ -1,32 +1,76 @@
-//! Keep Awake (Amphetamine replacement): IOKit power assertions with 15m / 1h / ∞ sessions.
+//! Keep Awake (Amphetamine replacement): IOKit power assertions with timed, custom,
+//! "until", app-triggered and download-triggered sessions (ADR-0017, ADR-0038).
 //!
-//! Zero cost while off: no timers, no observers. A timed session holds one GPUI timer
-//! task that ends the session; dropping the session releases the assertion.
+//! Zero cost while off: no timers, no observers. A session holds its own end timer and,
+//! if enabled, an event-driven battery watch. The app trigger installs NSWorkspace
+//! observers only while armed (plus a 10 s process scan only when CLI names are listed);
+//! a download session stats its file every 5 s only while it runs.
 
+mod triggers;
 mod view;
+
+pub use triggers::{AppSet, BatteryGuard, Download, DownloadWatch, Transition, is_cli, path_size};
 
 use gpui::{AnyElement, App, Global, Task, Window};
 use kestrel_module_api::{Command, Module, settings, update_settings};
-use kestrel_platform::{AwakeAssertion, AwakeMode};
+use kestrel_platform::{AppEvent, AppWatch, AwakeAssertion, AwakeMode, PowerSourceWatch};
 use serde::{Deserialize, Serialize};
-use std::time::{Duration, SystemTime};
+use std::path::PathBuf;
+use std::time::{Duration, Instant, SystemTime};
 
 pub const ID: &str = "awake";
+const CLI_SCAN: Duration = Duration::from_secs(10);
+const DOWNLOAD_POLL: Duration = Duration::from_secs(5);
+const DOWNLOAD_STALL: Duration = Duration::from_secs(30);
 
 /// Session length chosen by the user.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Preset {
     Minutes(u32),
+    /// Until a local wall-clock time (today, or tomorrow if already past).
+    Until {
+        hour: u8,
+        minute: u8,
+    },
     Indefinite,
+}
+
+/// Seconds from `now` (local seconds since midnight) until `hour:minute`, 1 s – 24 h.
+pub fn seconds_until(now_of_day: u32, hour: u8, minute: u8) -> u32 {
+    let target = u32::from(hour) * 3600 + u32::from(minute) * 60;
+    let day = 24 * 3600;
+    match (target + day - now_of_day % day) % day {
+        0 => day,
+        s => s,
+    }
 }
 
 impl Preset {
     pub const QUICK: [Preset; 3] = [Preset::Minutes(15), Preset::Minutes(60), Preset::Indefinite];
+    /// Choices offered under "Custom" (plus an "until" time).
+    pub const CUSTOM: [Preset; 4] = [
+        Preset::Minutes(30),
+        Preset::Minutes(120),
+        Preset::Minutes(240),
+        Preset::Minutes(480),
+    ];
 
+    /// Length of a session started now (`None` = indefinite).
     pub fn duration(self) -> Option<Duration> {
         match self {
             Preset::Minutes(m) => Some(Duration::from_secs(u64::from(m) * 60)),
+            Preset::Until { hour, minute } => {
+                let now = SystemTime::now();
+                let (h, m) = kestrel_platform::local_hour_minute(now);
+                let secs = now
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_secs() % 60) as u32;
+                let of_day = h * 3600 + m * 60 + secs;
+                Some(Duration::from_secs(u64::from(seconds_until(
+                    of_day, hour, minute,
+                ))))
+            }
             Preset::Indefinite => None,
         }
     }
@@ -36,6 +80,9 @@ impl Preset {
             Preset::Minutes(m) => {
                 kestrel_core::format::short_duration(Duration::from_secs(u64::from(m) * 60))
             }
+            Preset::Until { hour, minute } => {
+                kestrel_core::format::clock_12h(u32::from(hour), u32::from(minute))
+            }
             Preset::Indefinite => "∞".into(),
         }
     }
@@ -44,10 +91,97 @@ impl Preset {
         match self {
             Preset::Minutes(60) => "1 hour".into(),
             Preset::Minutes(m) if m % 60 == 0 => format!("{} hours", m / 60),
+            Preset::Minutes(m) if m > 60 => format!("{}h {}m", m / 60, m % 60),
             Preset::Minutes(m) => format!("{m} min"),
+            Preset::Until { .. } => format!("Until {}", self.short_label()),
             Preset::Indefinite => "Indefinite".into(),
         }
     }
+
+    /// Canonical text form stored in settings.json (`"2h"`, `"1h30m"`, `"until 18:00"`).
+    pub fn spec(self) -> String {
+        match self {
+            Preset::Minutes(m) => match (m / 60, m % 60) {
+                (0, m) => format!("{m}m"),
+                (h, 0) => format!("{h}h"),
+                (h, m) => format!("{h}h{m}m"),
+            },
+            Preset::Until { hour, minute } => format!("until {hour:02}:{minute:02}"),
+            Preset::Indefinite => "indefinite".into(),
+        }
+    }
+
+    /// Parse a human duration: `30m`, `2h`, `1h30m`, `1.5h`, `90` (minutes), `2 hours`,
+    /// `until 18:00`, `5:30pm`, `5pm`, `indefinite`/`∞`. Durations are 1 min – 7 days.
+    pub fn parse(text: &str) -> Option<Preset> {
+        let t = text.trim().to_ascii_lowercase();
+        if matches!(
+            t.as_str(),
+            "∞" | "inf" | "indefinite" | "indefinitely" | "forever"
+        ) {
+            return Some(Preset::Indefinite);
+        }
+        let (until, rest) = match t.strip_prefix("until") {
+            Some(r) => (true, r.trim()),
+            None => (false, t.as_str()),
+        };
+        let clockish = rest.contains(':') || rest.ends_with("am") || rest.ends_with("pm");
+        if until || clockish {
+            return parse_clock(rest).map(|(hour, minute)| Preset::Until { hour, minute });
+        }
+        parse_minutes(rest).map(Preset::Minutes)
+    }
+}
+
+fn parse_clock(s: &str) -> Option<(u8, u8)> {
+    let s = s.replace(' ', "");
+    let (body, pm) = match (s.strip_suffix("pm"), s.strip_suffix("am")) {
+        (Some(b), _) => (b, Some(true)),
+        (_, Some(b)) => (b, Some(false)),
+        _ => (s.as_str(), None),
+    };
+    let (h, m) = body.split_once(':').unwrap_or((body, "0"));
+    let (mut h, m): (u8, u8) = (h.parse().ok()?, m.parse().ok()?);
+    if m > 59 {
+        return None;
+    }
+    match pm {
+        Some(pm) if (1..=12).contains(&h) => h = h % 12 + if pm { 12 } else { 0 },
+        Some(_) => return None,
+        None if h > 23 => return None,
+        None => {}
+    }
+    Some((h, m))
+}
+
+fn parse_minutes(s: &str) -> Option<u32> {
+    let s: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+    if s.is_empty() {
+        return None;
+    }
+    let mut total = 0f64;
+    let mut rest = s.as_str();
+    while !rest.is_empty() {
+        let n_end = rest
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(rest.len());
+        let n: f64 = rest[..n_end].parse().ok()?;
+        rest = &rest[n_end..];
+        let u_end = rest
+            .find(|c: char| c.is_ascii_digit() || c == '.')
+            .unwrap_or(rest.len());
+        let factor = match &rest[..u_end] {
+            "" | "m" | "min" | "mins" | "minute" | "minutes" => 1.0,
+            "h" | "hr" | "hrs" | "hour" | "hours" => 60.0,
+            _ => return None,
+        };
+        rest = &rest[u_end..];
+        total += n * factor;
+    }
+    let mins = total.round();
+    (1.0..=7.0 * 24.0 * 60.0)
+        .contains(&mins)
+        .then_some(mins as u32)
 }
 
 /// Persisted under `modules.awake` in settings.json.
@@ -56,6 +190,14 @@ impl Preset {
 pub struct AwakeSettings {
     pub default_preset: Preset,
     pub allow_display_sleep: bool,
+    /// Custom session in `Preset::spec` form, e.g. `"2h"` or `"until 18:00"`.
+    pub custom: String,
+    pub battery_guard: bool,
+    pub battery_threshold: u8,
+    /// "While a watched app is running" is armed.
+    pub app_trigger: bool,
+    /// Bundle ids (`com.apple.dt.Xcode`) or CLI process names (`cargo`).
+    pub watched_apps: Vec<String>,
 }
 
 impl Default for AwakeSettings {
@@ -63,7 +205,23 @@ impl Default for AwakeSettings {
         Self {
             default_preset: Preset::Minutes(60),
             allow_display_sleep: false,
+            custom: "2h".into(),
+            battery_guard: true,
+            battery_threshold: 15,
+            app_trigger: false,
+            watched_apps: vec![
+                "cargo".into(),
+                "com.apple.dt.Xcode".into(),
+                "com.docker.docker".into(),
+            ],
         }
+    }
+}
+
+impl AwakeSettings {
+    /// The custom choice; malformed hand-edited values fall back to 2 hours.
+    pub fn custom_preset(&self) -> Preset {
+        Preset::parse(&self.custom).unwrap_or(Preset::Minutes(120))
     }
 }
 
@@ -75,27 +233,47 @@ pub fn set_awake_settings(cx: &mut App, f: impl FnOnce(&mut AwakeSettings)) {
     let mut s = awake_settings(cx);
     f(&mut s);
     update_settings(cx, |all| all.set_module(ID, &s));
+    sync_app_trigger(cx);
+}
+
+/// Why a session is running.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reason {
+    Manual(Preset),
+    /// A watched app/process (bundle id or CLI name) is running.
+    App(String),
+    /// A file or folder is still growing.
+    Download(PathBuf),
 }
 
 struct Session {
-    preset: Preset,
+    reason: Reason,
     ends_at: Option<SystemTime>,
     _assertion: AwakeAssertion,
-    _timer: Option<Task<()>>,
+    _tasks: Vec<Task<()>>,
+    _battery: Option<PowerSourceWatch>,
+}
+
+struct AppTrigger {
+    set: AppSet,
+    _watch: AppWatch,
+    _tasks: Vec<Task<()>>,
 }
 
 #[derive(Default)]
 struct AwakeState {
     session: Option<Session>,
-    last_error: Option<String>,
+    app_trigger: Option<AppTrigger>,
+    /// Shown in the settings pane: errors and why the last session ended.
+    notice: Option<String>,
 }
 
 impl Global for AwakeState {}
 
 /// Public read-only view of the current session.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Status {
-    pub preset: Preset,
+    pub reason: Reason,
     pub ends_at: Option<SystemTime>,
 }
 
@@ -104,15 +282,31 @@ pub fn status(cx: &App) -> Option<Status> {
         .session
         .as_ref()
         .map(|s| Status {
-            preset: s.preset,
+            reason: s.reason.clone(),
             ends_at: s.ends_at,
         })
 }
 
-/// Start (or replace) a session.
+pub fn notice(cx: &App) -> Option<String> {
+    cx.try_global::<AwakeState>()?.notice.clone()
+}
+
+fn manual_preset(cx: &App) -> Option<Preset> {
+    match status(cx)?.reason {
+        Reason::Manual(p) => Some(p),
+        _ => None,
+    }
+}
+
+/// Start (or replace) a manual session.
 pub fn start(preset: Preset, cx: &mut App) {
-    stop(cx);
-    let mode = if awake_settings(cx).allow_display_sleep {
+    begin(Reason::Manual(preset), preset.duration(), cx);
+}
+
+fn begin(reason: Reason, duration: Option<Duration>, cx: &mut App) {
+    end(None, cx);
+    let prefs = awake_settings(cx);
+    let mode = if prefs.allow_display_sleep {
         AwakeMode::SystemOnly
     } else {
         AwakeMode::SystemAndDisplay
@@ -121,60 +315,292 @@ pub fn start(preset: Preset, cx: &mut App) {
         Ok(a) => a,
         Err(err) => {
             log::error!("keep awake: {err}");
-            cx.default_global::<AwakeState>().last_error = Some(err.to_string());
+            cx.default_global::<AwakeState>().notice = Some(err.to_string());
             cx.refresh_windows();
             return;
         }
     };
-    let timer = preset.duration().map(|d| {
-        cx.spawn(async move |cx| {
+    let mut tasks = Vec::new();
+    if let Some(d) = duration {
+        tasks.push(cx.spawn(async move |cx| {
             cx.background_executor().timer(d).await;
-            cx.update(stop);
-        })
-    });
-    let ends_at = preset.duration().map(|d| SystemTime::now() + d);
+            cx.update(|cx| end(None, cx));
+        }));
+    }
+    if let Reason::Download(path) = &reason {
+        tasks.push(watch_download(path.clone(), cx));
+    }
+    let battery = prefs
+        .battery_guard
+        .then(|| battery_guard(prefs.battery_threshold, &mut tasks, cx))
+        .flatten();
     let state = cx.default_global::<AwakeState>();
-    state.last_error = None;
+    state.notice = None;
     state.session = Some(Session {
-        preset,
-        ends_at,
+        reason,
+        ends_at: duration.map(|d| SystemTime::now() + d),
         _assertion: assertion,
-        _timer: timer,
+        _tasks: tasks,
+        _battery: battery,
     });
+    kestrel_platform::set_status_item_active(true);
     cx.refresh_windows();
 }
 
-/// End the current session, if any (releases the assertion, cancels the timer).
-pub fn stop(cx: &mut App) {
-    if cx
-        .try_global::<AwakeState>()
-        .is_some_and(|s| s.session.is_some())
-    {
-        cx.global_mut::<AwakeState>().session = None;
-        cx.refresh_windows();
+/// Event-driven battery watch for the session's lifetime (none on desktops).
+fn battery_guard(
+    threshold: u8,
+    tasks: &mut Vec<Task<()>>,
+    cx: &mut App,
+) -> Option<PowerSourceWatch> {
+    let first = kestrel_platform::battery()?;
+    let mut guard = BatteryGuard::new(threshold, first.on_battery, first.percent);
+    let (tx, rx) = async_channel::unbounded();
+    let watch = PowerSourceWatch::start(tx)
+        .map_err(|e| log::warn!("battery guard: {e}"))
+        .ok()?;
+    tasks.push(cx.spawn(async move |cx| {
+        while rx.recv().await.is_ok() {
+            let Some(b) = kestrel_platform::battery() else {
+                continue;
+            };
+            if guard.observe(b.on_battery, b.percent) {
+                let why = format!("Ended: battery dropped below {threshold}%");
+                cx.update(|cx| end(Some(why), cx));
+                break;
+            }
+        }
+    }));
+    Some(watch)
+}
+
+/// 5 s stat poll while a download session runs; ends after 30 s without growth.
+fn watch_download(path: PathBuf, cx: &mut App) -> Task<()> {
+    cx.spawn(async move |cx| {
+        let mut w = DownloadWatch::new(DOWNLOAD_STALL, Instant::now());
+        loop {
+            let size = path_size(&path);
+            let why = match w.observe(size, Instant::now()) {
+                Download::Active => None,
+                Download::Stalled => Some("Ended: download stopped growing"),
+                Download::Gone => Some("Ended: download finished (file moved)"),
+            };
+            if let Some(why) = why {
+                cx.update(|cx| end(Some(why.into()), cx));
+                break;
+            }
+            cx.background_executor().timer(DOWNLOAD_POLL).await;
+        }
+    })
+}
+
+/// Pick a file or folder, then keep awake until it stops growing.
+pub fn start_download_picker(cx: &mut App) {
+    cx.activate(true);
+    let downloads = std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Downloads"));
+    let rx = kestrel_platform::files::choose_path("Watch", downloads.as_deref(), true, true);
+    cx.spawn(async move |cx| {
+        if let Ok(Some(path)) = rx.recv().await {
+            cx.update(|cx| begin(Reason::Download(path), None, cx));
+        }
+    })
+    .detach();
+}
+
+fn end(why: Option<String>, cx: &mut App) {
+    let Some(state) = cx.try_global::<AwakeState>() else {
+        return;
+    };
+    if state.session.is_none() {
+        return;
     }
+    let state = cx.global_mut::<AwakeState>();
+    state.session = None;
+    if why.is_some() {
+        state.notice = why;
+    }
+    kestrel_platform::set_status_item_active(false);
+    cx.refresh_windows();
+}
+
+/// End the current session, if any (releases the assertion, cancels its watchers).
+pub fn stop(cx: &mut App) {
+    end(None, cx);
 }
 
 /// Clicking the active preset ends the session; any other preset starts it.
 pub fn toggle(preset: Preset, cx: &mut App) {
-    if status(cx).is_some_and(|s| s.preset == preset) {
+    if manual_preset(cx) == Some(preset) {
         stop(cx)
     } else {
         start(preset, cx)
     }
 }
 
-/// "until 2:05 PM" / "On" / "Off".
+// ---- "while a watched app is running"
+
+fn on_transition(t: Transition, cx: &mut App) {
+    match t {
+        Transition::Start(name) => {
+            // Never override a session the user started by hand.
+            if status(cx).is_none() {
+                begin(Reason::App(name), None, cx);
+            }
+        }
+        Transition::Stop => {
+            if matches!(
+                status(cx),
+                Some(Status {
+                    reason: Reason::App(_),
+                    ..
+                })
+            ) {
+                end(None, cx);
+            }
+        }
+        Transition::None => {}
+    }
+}
+
+fn with_trigger(cx: &mut App, f: impl FnOnce(&mut AppSet) -> Transition) {
+    let Some(trigger) = cx.default_global::<AwakeState>().app_trigger.as_mut() else {
+        return;
+    };
+    let t = f(&mut trigger.set);
+    on_transition(t, cx);
+    cx.refresh_windows();
+}
+
+/// Arm or disarm the app trigger to match settings (called on every settings change).
+fn sync_app_trigger(cx: &mut App) {
+    let prefs = awake_settings(cx);
+    let enabled = settings(cx).is_enabled(ID);
+    let want = enabled && prefs.app_trigger && !prefs.watched_apps.is_empty();
+    let state = cx.default_global::<AwakeState>();
+    let current = state
+        .app_trigger
+        .as_ref()
+        .map(|t| t.set.watched() == prefs.watched_apps.as_slice());
+    match (want, current) {
+        (false, None) | (true, Some(true)) => return,
+        _ => {}
+    }
+    // Disarm (and end a session it started) before re-arming with the new list.
+    state.app_trigger = None;
+    on_transition(Transition::Stop, cx);
+    if !want {
+        cx.refresh_windows();
+        return;
+    }
+
+    let mut set = AppSet::new(&prefs.watched_apps);
+    let (tx, rx) = async_channel::unbounded();
+    let watch = AppWatch::start(tx);
+    let mut tasks = vec![cx.spawn(async move |cx| {
+        while let Ok(ev) = rx.recv().await {
+            cx.update(|cx| {
+                with_trigger(cx, |set| match &ev {
+                    AppEvent::Launched(id) => set.launched(id),
+                    AppEvent::Terminated(id) => set.terminated(id),
+                })
+            });
+        }
+    })];
+    // CLI tools have no launch notification: scan process names, only while armed.
+    if set.has_cli() {
+        tasks.push(cx.spawn(async move |cx| {
+            loop {
+                cx.background_executor().timer(CLI_SCAN).await;
+                let names = kestrel_platform::files::process_names();
+                cx.update(|cx| {
+                    with_trigger(cx, |set| set.processes(names.iter().map(String::as_str)))
+                });
+            }
+        }));
+    }
+    let mut running = kestrel_platform::input::running_bundle_ids();
+    if set.has_cli() {
+        running.extend(kestrel_platform::files::process_names());
+    }
+    let first = set.reset(running.iter().map(String::as_str));
+    cx.default_global::<AwakeState>().app_trigger = Some(AppTrigger {
+        set,
+        _watch: watch,
+        _tasks: tasks,
+    });
+    on_transition(first, cx);
+    cx.refresh_windows();
+}
+
+/// Whether the app trigger is armed, and which watched app is running (if any).
+pub fn app_trigger_state(cx: &App) -> Option<Option<String>> {
+    let t = cx.try_global::<AwakeState>()?.app_trigger.as_ref()?;
+    Some(t.set.active().map(str::to_owned))
+}
+
+/// "Xcode" for `com.apple.dt.Xcode`; CLI names as-is.
+pub fn display_name(entry: &str) -> String {
+    if is_cli(entry) {
+        return entry.to_owned();
+    }
+    kestrel_platform::files::app_name(entry)
+        .unwrap_or_else(|| entry.rsplit('.').next().unwrap_or(entry).to_owned())
+}
+
+/// Pick an `.app` and add its bundle id to the watched list (arming the trigger).
+pub fn add_watched_app(cx: &mut App) {
+    cx.activate(true);
+    let rx = kestrel_platform::files::choose_path(
+        "Watch",
+        Some(std::path::Path::new("/Applications")),
+        true,
+        false,
+    );
+    cx.spawn(async move |cx| {
+        let Ok(Some(path)) = rx.recv().await else {
+            return;
+        };
+        let Some(id) = kestrel_platform::files::bundle_id_at(&path) else {
+            log::warn!("no bundle id at {}", path.display());
+            return;
+        };
+        cx.update(|cx| {
+            set_awake_settings(cx, |s| {
+                if !s.watched_apps.contains(&id) {
+                    s.watched_apps.push(id);
+                }
+                s.app_trigger = true;
+            })
+        });
+    })
+    .detach();
+}
+
+/// "until 2:05 PM" / "On" / "while Xcode runs" / "Off".
 pub fn status_text(cx: &App) -> String {
     match status(cx) {
         None => "Off".into(),
-        Some(Status { ends_at: None, .. }) => "On".into(),
         Some(Status {
             ends_at: Some(at), ..
         }) => {
             let (h, m) = kestrel_platform::local_hour_minute(at);
             format!("until {}", kestrel_core::format::clock_12h(h, m))
         }
+        Some(Status {
+            reason: Reason::App(name),
+            ..
+        }) => format!("while {} runs", display_name(&name)),
+        Some(Status {
+            reason: Reason::Download(path),
+            ..
+        }) => format!(
+            "while {} grows",
+            path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into_owned()
+            )
+        ),
+        Some(_) => "On".into(),
     }
 }
 
@@ -195,8 +621,17 @@ impl Module for AwakeModule {
         "coffee"
     }
 
+    fn activate(&self, cx: &mut App) {
+        sync_app_trigger(cx);
+    }
+
     fn suspend(&self, cx: &mut App) {
         stop(cx);
+        if let Some(s) = cx.try_global::<AwakeState>()
+            && s.app_trigger.is_some()
+        {
+            cx.global_mut::<AwakeState>().app_trigger = None;
+        }
     }
 
     fn card(&self, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -213,19 +648,68 @@ impl Module for AwakeModule {
 
     fn commands(&self, cx: &App) -> Vec<Command> {
         const KW: &[&str] = &["awake", "caffeinate", "sleep", "amphetamine"];
-        let mut cmds: Vec<Command> = Preset::QUICK
+        let presets: [(&'static str, Preset); 7] = [
+            ("awake.start_15m", Preset::Minutes(15)),
+            ("awake.start_30m", Preset::Minutes(30)),
+            ("awake.start_1h", Preset::Minutes(60)),
+            ("awake.start_2h", Preset::Minutes(120)),
+            ("awake.start_4h", Preset::Minutes(240)),
+            ("awake.start_8h", Preset::Minutes(480)),
+            ("awake.start_indefinite", Preset::Indefinite),
+        ];
+        let mut cmds: Vec<Command> = presets
             .into_iter()
-            .map(|p| {
-                let (id, title) = match p {
-                    Preset::Minutes(15) => ("awake.start_15m", "Keep awake for 15 minutes"),
-                    Preset::Minutes(_) => ("awake.start_1h", "Keep awake for 1 hour"),
-                    Preset::Indefinite => ("awake.start_indefinite", "Keep awake indefinitely"),
+            .map(|(id, p)| {
+                let title = match p {
+                    Preset::Indefinite => "Keep awake indefinitely".to_owned(),
+                    p => format!(
+                        "Keep awake for {}",
+                        p.long_label().replace(" min", " minutes")
+                    ),
                 };
                 Command::new(id, title, "coffee", move |_, cx| start(p, cx))
-                    .subtitle("Keep Awake")
+                    .subtitle(format!("Keep Awake · {}", p.spec()))
                     .keywords(KW)
             })
             .collect();
+        let custom = awake_settings(cx).custom_preset();
+        if let Preset::Until { .. } = custom {
+            cmds.push(
+                Command::new(
+                    "awake.start_custom",
+                    format!("Keep awake {}", custom.long_label().to_lowercase()),
+                    "coffee",
+                    move |_, cx| start(custom, cx),
+                )
+                .subtitle("Keep Awake · custom")
+                .keywords(KW),
+            );
+        }
+        cmds.push(
+            Command::new(
+                "awake.download",
+                "Keep awake while a file downloads…",
+                "coffee",
+                |_, cx| start_download_picker(cx),
+            )
+            .subtitle("Ends 30 s after it stops growing")
+            .keywords(&["awake", "download", "file", "amphetamine"]),
+        );
+        let armed = app_trigger_state(cx).is_some();
+        cmds.push(
+            Command::new(
+                "awake.app_trigger",
+                if armed {
+                    "Stop keeping awake while watched apps run"
+                } else {
+                    "Keep awake while watched apps run"
+                },
+                "coffee",
+                move |_, cx| set_awake_settings(cx, |s| s.app_trigger = !armed),
+            )
+            .subtitle("Keep Awake trigger")
+            .keywords(&["awake", "app", "running", "trigger", "amphetamine"]),
+        );
         if status(cx).is_some() {
             cmds.push(
                 Command::new("awake.stop", "End keep-awake session", "power", |_, cx| {
@@ -251,13 +735,74 @@ mod tests {
         assert_eq!(Preset::Minutes(60).long_label(), "1 hour");
         assert_eq!(Preset::Minutes(120).long_label(), "2 hours");
         assert_eq!(Preset::Minutes(15).long_label(), "15 min");
+        assert_eq!(Preset::Minutes(90).long_label(), "1h 30m");
+        let until = Preset::Until {
+            hour: 18,
+            minute: 5,
+        };
+        assert_eq!(until.short_label(), "6:05 PM");
+        assert_eq!(until.long_label(), "Until 6:05 PM");
+    }
+
+    #[test]
+    fn custom_duration_parsing() {
+        let m = |s| Preset::parse(s);
+        assert_eq!(m("30m"), Some(Preset::Minutes(30)));
+        assert_eq!(m("2h"), Some(Preset::Minutes(120)));
+        assert_eq!(m(" 1h30m "), Some(Preset::Minutes(90)));
+        assert_eq!(m("1h 30 min"), Some(Preset::Minutes(90)));
+        assert_eq!(m("1.5h"), Some(Preset::Minutes(90)));
+        assert_eq!(m("90"), Some(Preset::Minutes(90)));
+        assert_eq!(m("8 hours"), Some(Preset::Minutes(480)));
+        assert_eq!(m("∞"), Some(Preset::Indefinite));
+        assert_eq!(m("Indefinite"), Some(Preset::Indefinite));
+        let until = |hour, minute| Some(Preset::Until { hour, minute });
+        assert_eq!(m("until 18:00"), until(18, 0));
+        assert_eq!(m("until 7"), until(7, 0));
+        assert_eq!(m("5:30pm"), until(17, 30));
+        assert_eq!(m("5 PM"), until(17, 0));
+        assert_eq!(m("12am"), until(0, 0));
+        assert_eq!(m("12:15pm"), until(12, 15));
+        for bad in [
+            "", "0m", "abc", "2x", "25:00", "13pm", "until", "8d", "10:60",
+        ] {
+            assert_eq!(m(bad), None, "{bad:?} should not parse");
+        }
+        assert_eq!(m(&format!("{}m", 7 * 24 * 60 + 1)), None, "over a week");
+    }
+
+    #[test]
+    fn spec_round_trips() {
+        for p in [
+            Preset::Minutes(30),
+            Preset::Minutes(90),
+            Preset::Minutes(480),
+            Preset::Until { hour: 9, minute: 5 },
+            Preset::Indefinite,
+        ] {
+            assert_eq!(Preset::parse(&p.spec()), Some(p), "{}", p.spec());
+        }
+    }
+
+    #[test]
+    fn until_wraps_to_tomorrow() {
+        assert_eq!(seconds_until(17 * 3600, 18, 0), 3600);
+        assert_eq!(seconds_until(18 * 3600 + 30, 18, 0), 24 * 3600 - 30);
+        assert_eq!(seconds_until(18 * 3600, 18, 0), 24 * 3600);
+        assert_eq!(seconds_until(23 * 3600, 1, 0), 2 * 3600);
     }
 
     #[test]
     fn settings_round_trip_through_json() {
         let s = AwakeSettings {
-            default_preset: Preset::Indefinite,
+            default_preset: Preset::Until {
+                hour: 18,
+                minute: 0,
+            },
             allow_display_sleep: true,
+            custom: "until 18:00".into(),
+            app_trigger: true,
+            ..Default::default()
         };
         let mut all = kestrel_core::Settings::default();
         all.set_module(ID, &s);
@@ -266,5 +811,10 @@ mod tests {
             kestrel_core::Settings::default().module::<AwakeSettings>(ID),
             AwakeSettings::default()
         );
+        let bad = AwakeSettings {
+            custom: "soon".into(),
+            ..Default::default()
+        };
+        assert_eq!(bad.custom_preset(), Preset::Minutes(120));
     }
 }

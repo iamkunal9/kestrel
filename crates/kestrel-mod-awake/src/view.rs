@@ -1,20 +1,33 @@
 //! Popover card and settings pane (designs: QuipBarMenuPopover, QuipBarSettingsKeepAwake).
 
-use crate::{Preset, awake_settings, set_awake_settings, start, status, status_text, toggle};
+use crate::{
+    Preset, Reason, add_watched_app, app_trigger_state, awake_settings, display_name, is_cli,
+    notice, set_awake_settings, start, start_download_picker, status, status_text, toggle,
+};
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled, Window, div, px,
+    AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use kestrel_ui::components::{
-    ButtonKind, Tone, badge, button, card, checkbox, choice_card, icon_tile, list_group, list_row,
-    muted, pane_header, section_title,
+    ButtonKind, Tone, badge, button, card, checkbox, choice_card, icon_tile, keycap, list_group,
+    list_row, muted, pane_header, section_title,
 };
 use kestrel_ui::theme::space;
 use kestrel_ui::{Theme, Typography};
 
+fn manual(cx: &App) -> Option<Preset> {
+    match status(cx)?.reason {
+        Reason::Manual(p) => Some(p),
+        _ => None,
+    }
+}
+
 pub fn card_view(_window: &mut Window, cx: &mut App) -> AnyElement {
     let t = Theme::get(cx);
     let current = status(cx);
+    let active_preset = manual(cx);
+    let custom = awake_settings(cx).custom_preset();
+    let chips = Preset::QUICK.into_iter().chain([custom]);
     card(&t)
         .child(
             div()
@@ -43,20 +56,79 @@ pub fn card_view(_window: &mut Window, cx: &mut App) -> AnyElement {
                         .child(status_text(cx)),
                 ),
         )
-        .child(div().flex().gap(space::XS).pt(space::XS).children(
-            Preset::QUICK.into_iter().enumerate().map(|(i, p)| {
-                let active = current.is_some_and(|s| s.preset == p);
-                button(
-                    &t,
-                    ("awake-preset", i),
-                    p.short_label(),
-                    ButtonKind::Chip { active },
-                )
-                .t_mono_sm()
-                .on_click(move |_, _, cx| toggle(p, cx))
-            }),
-        ))
+        .child(
+            div()
+                .flex()
+                .gap(space::XS)
+                .pt(space::XS)
+                .children(chips.enumerate().map(|(i, p)| {
+                    let active = active_preset == Some(p);
+                    button(
+                        &t,
+                        ("awake-preset", i),
+                        p.short_label(),
+                        ButtonKind::Chip { active },
+                    )
+                    .t_mono_sm()
+                    .on_click(move |_, _, cx| toggle(p, cx))
+                })),
+        )
         .into_any_element()
+}
+
+/// Bordered row with a title, optional note lines, and a trailing element.
+fn rule_row(
+    t: &Theme,
+    first: bool,
+    label: impl Into<SharedString>,
+    notes: Vec<AnyElement>,
+    trailing: impl IntoElement,
+) -> gpui::Div {
+    list_row(t, first)
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .min_w_0()
+                .child(
+                    div()
+                        .t_body_md()
+                        .text_color(t.colors.on_surface)
+                        .child(label.into()),
+                )
+                .children(notes),
+        )
+        .child(trailing)
+}
+
+/// "−  value  +" stepper built from secondary buttons.
+fn stepper(
+    t: &Theme,
+    id: &'static str,
+    value: String,
+    on_step: impl Fn(i32, &mut App) + Clone + 'static,
+) -> gpui::Div {
+    let dec = on_step.clone();
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(space::XS)
+        .child(
+            button(t, (id, 0usize), "−", ButtonKind::Secondary)
+                .on_click(move |_, _, cx| dec(-1, cx)),
+        )
+        .child(
+            div()
+                .t_mono_sm()
+                .text_color(t.colors.on_surface)
+                .child(value),
+        )
+        .child(
+            button(t, (id, 1usize), "+", ButtonKind::Secondary)
+                .on_click(move |_, _, cx| on_step(1, cx)),
+        )
 }
 
 pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
@@ -64,6 +136,7 @@ pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
     let c = t.colors;
     let prefs = awake_settings(cx);
     let active = status(cx);
+    let custom = prefs.custom_preset();
 
     let badge_el = match active {
         Some(_) => {
@@ -73,27 +146,121 @@ pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
     };
 
     let presets = [
-        (Preset::Minutes(15), "Quick build"),
-        (Preset::Minutes(60), "Default"),
-        (Preset::Indefinite, "Until you end it"),
+        (Preset::Minutes(15), "Quick build".to_owned()),
+        (Preset::Minutes(60), "Default".to_owned()),
+        (Preset::Indefinite, "Until you end it".to_owned()),
     ];
+    let custom_selected = !Preset::QUICK.contains(&prefs.default_preset);
 
-    let rule = |first: bool, label: &str, checked: bool, enabled: bool, note: Option<&str>| {
-        list_row(&t, first)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .t_body_md()
-                            .text_color(c.on_surface)
-                            .child(label.to_owned()),
-                    )
-                    .children(note.map(|n| muted(&t, n.to_owned()))),
-            )
-            .child(checkbox(&t, checked, enabled))
+    // Custom choices: fixed lengths plus an "until" time with a 15-minute stepper.
+    let until = match custom {
+        Preset::Until { .. } => custom,
+        _ => {
+            let (h, _) = kestrel_platform::local_hour_minute(
+                std::time::SystemTime::now() + std::time::Duration::from_secs(2 * 3600),
+            );
+            Preset::Until {
+                hour: h as u8,
+                minute: 0,
+            }
+        }
     };
+    let pick_custom = move |p: Preset, cx: &mut App| {
+        set_awake_settings(cx, |s| {
+            s.custom = p.spec();
+            s.default_preset = p;
+        })
+    };
+    let custom_row = div()
+        .flex()
+        .items_center()
+        .gap(space::XS)
+        .children(
+            Preset::CUSTOM
+                .into_iter()
+                .chain([until])
+                .enumerate()
+                .map(|(i, p)| {
+                    let label = match p {
+                        Preset::Until { .. } => p.long_label(),
+                        p => p.short_label(),
+                    };
+                    button(
+                        &t,
+                        ("awake-custom", i),
+                        label,
+                        ButtonKind::Chip {
+                            active: custom == p,
+                        },
+                    )
+                    .t_mono_sm()
+                    .on_click(move |_, _, cx| pick_custom(p, cx))
+                }),
+        )
+        .when(matches!(custom, Preset::Until { .. }), |row| {
+            row.child(stepper(&t, "awake-until", "15m".into(), move |dir, cx| {
+                if let Preset::Until { hour, minute } = custom {
+                    let mins =
+                        (i32::from(hour) * 60 + i32::from(minute) + dir * 15).rem_euclid(24 * 60);
+                    pick_custom(
+                        Preset::Until {
+                            hour: (mins / 60) as u8,
+                            minute: (mins % 60) as u8,
+                        },
+                        cx,
+                    )
+                }
+            }))
+        });
+
+    // ---- power rules
+    let battery = kestrel_platform::battery();
+    let threshold = prefs.battery_threshold;
+    let battery_note = match battery {
+        Some(b) => format!(
+            "Now {}% on {} · watched only during a session, no polling",
+            b.percent,
+            if b.on_battery { "battery" } else { "AC power" }
+        ),
+        None => "No battery on this Mac".to_owned(),
+    };
+
+    // ---- smart triggers
+    let armed = app_trigger_state(cx);
+    let watched = prefs.watched_apps.clone();
+    let has_cli = watched.iter().any(|w| is_cli(w));
+    let app_note = match &armed {
+        Some(Some(name)) => format!("Active: {} is running", display_name(name)),
+        Some(None) => "Armed · waiting for a watched app".to_owned(),
+        None => "Off".to_owned(),
+    };
+    let downloading = match active.as_ref().map(|s| &s.reason) {
+        Some(Reason::Download(p)) => Some(p.display().to_string()),
+        _ => None,
+    };
+
+    let watched_chips = div()
+        .flex()
+        .flex_wrap()
+        .gap(space::XS)
+        .children(watched.iter().enumerate().map(|(i, w)| {
+            let entry = w.clone();
+            div()
+                .id(("awake-watched", i))
+                .flex()
+                .items_center()
+                .gap(space::XS)
+                .cursor_pointer()
+                .on_click(move |_, _, cx| {
+                    let entry = entry.clone();
+                    set_awake_settings(cx, move |s| s.watched_apps.retain(|x| *x != entry))
+                })
+                .child(keycap(&t, format!("{}  ×", display_name(w))))
+        }))
+        .child(
+            button(&t, "awake-add-app", "Add App…", ButtonKind::Secondary)
+                .on_click(|_, _, cx| add_watched_app(cx)),
+        );
 
     div()
         .flex()
@@ -102,9 +269,10 @@ pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
         .child(pane_header(
             &t,
             "Keep Awake",
-            "IOKit sleep assertions. Ends automatically when a timed session runs out.",
+            "IOKit sleep assertions, battery guard, and automatic app and download triggers.",
             Some(badge_el),
         ))
+        .children(notice(cx).map(|n| muted(&t, n)))
         .child(
             div()
                 .flex()
@@ -128,8 +296,17 @@ pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
                         )
                         .child(muted(&t, note))
                         .on_click(move |_, _, cx| set_awake_settings(cx, |s| s.default_preset = p))
-                })),
+                }))
+                .child(
+                    choice_card(&t, "awake-default-custom", custom_selected)
+                        .child(div().t_title_md().text_color(c.on_surface).child("Custom"))
+                        .child(muted(&t, custom.long_label()))
+                        .on_click(move |_, _, cx| {
+                            set_awake_settings(cx, |s| s.default_preset = custom)
+                        }),
+                ),
         )
+        .when(custom_selected, |d| d.child(custom_row))
         .child(
             div()
                 .flex()
@@ -143,7 +320,7 @@ pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
                     )
                     .on_click(move |_, _, cx| start(prefs.default_preset, cx)),
                 )
-                .children(active.map(|_| {
+                .children(active.as_ref().map(|_| {
                     button(&t, "awake-stop", "End Session", ButtonKind::Secondary)
                         .on_click(|_, _, cx| crate::stop(cx))
                 })),
@@ -160,46 +337,110 @@ pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
                                 s.allow_display_sleep = !s.allow_display_sleep
                             })
                         })
-                        .child(rule(
+                        .child(rule_row(
+                            &t,
                             true,
                             "Allow display to sleep while keeping system awake",
-                            prefs.allow_display_sleep,
-                            true,
-                            Some("Applies to the next session"),
+                            vec![muted(&t, "Applies to the next session").into_any_element()],
+                            checkbox(&t, prefs.allow_display_sleep, true),
                         )),
                 )
-                .child(rule(
+                .child(rule_row(
+                    &t,
                     false,
                     "Allow system sleep when display is closed (clamshell)",
-                    true,
+                    vec![
+                        muted(
+                            &t,
+                            "Always on: keeping a closed MacBook awake needs a privileged helper",
+                        )
+                        .into_any_element(),
+                    ],
+                    checkbox(&t, true, false),
+                ))
+                .child(rule_row(
+                    &t,
                     false,
-                    Some("Always on: keeping a closed MacBook awake needs a privileged helper"),
+                    format!("End session automatically when battery drops below {threshold}%"),
+                    vec![muted(&t, battery_note).into_any_element()],
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(space::MD)
+                        .child(stepper(&t, "awake-threshold", format!("{threshold}%"), |dir, cx| {
+                            set_awake_settings(cx, |s| {
+                                s.battery_threshold = (i32::from(s.battery_threshold) + dir * 5)
+                                    .clamp(5, 50)
+                                    as u8
+                            })
+                        }))
+                        .child(
+                            div()
+                                .id("awake-battery")
+                                .cursor_pointer()
+                                .on_click(|_, _, cx| {
+                                    set_awake_settings(cx, |s| s.battery_guard = !s.battery_guard)
+                                })
+                                .child(checkbox(&t, prefs.battery_guard, true)),
+                        ),
                 )),
         )
         .child(section_title(&t, "Smart Triggers"))
         .child(
             list_group(&t)
-                .child(rule(
+                .child(rule_row(
+                    &t,
                     true,
-                    "End session when battery drops below 15%",
-                    false,
-                    false,
-                    Some("Planned · Phase 2"),
-                ))
-                .child(rule(
-                    false,
                     "While a watched app is running",
-                    false,
-                    false,
-                    Some("Planned · Phase 2"),
+                    vec![
+                        muted(&t, app_note).into_any_element(),
+                        watched_chips.into_any_element(),
+                    ]
+                    .into_iter()
+                    .chain(has_cli.then(|| {
+                        muted(
+                            &t,
+                            "Names without a dot (cargo) are CLI processes, checked every 10 s while armed",
+                        )
+                        .into_any_element()
+                    }))
+                    .collect(),
+                    div()
+                        .id("awake-app-trigger")
+                        .cursor_pointer()
+                        .on_click(|_, _, cx| {
+                            set_awake_settings(cx, |s| s.app_trigger = !s.app_trigger)
+                        })
+                        .child(checkbox(&t, prefs.app_trigger, true)),
                 ))
-                .child(rule(
-                    false,
-                    "While a file is downloading",
-                    false,
-                    false,
-                    Some("Planned · Phase 2"),
-                )),
+                .child(
+                    div()
+                        .id("awake-download")
+                        .cursor_pointer()
+                        .on_click(move |_, _, cx| {
+                            if matches!(status(cx).map(|s| s.reason), Some(Reason::Download(_))) {
+                                crate::stop(cx)
+                            } else {
+                                start_download_picker(cx)
+                            }
+                        })
+                        .child(rule_row(
+                            &t,
+                            false,
+                            "While file is downloading",
+                            vec![
+                                muted(
+                                    &t,
+                                    match &downloading {
+                                        Some(p) => format!("Watching {p}"),
+                                        None => "Choose a file or folder · ends 30 s after it stops growing".to_owned(),
+                                    },
+                                )
+                                .into_any_element(),
+                            ],
+                            checkbox(&t, downloading.is_some(), true),
+                        )),
+                ),
         )
         .child(div().h(px(1.)))
         .into_any_element()

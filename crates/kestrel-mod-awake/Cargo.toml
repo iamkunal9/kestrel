@@ -12,6 +12,7 @@ kestrel-ui.workspace = true
 kestrel-platform.workspace = true
 kestrel-module-api.workspace = true
 log.workspace = true
+async-channel.workspace = true
 serde.workspace = true
 
 [lints]
