@@ -378,6 +378,27 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                 .child(rule_row(
                     &t,
                     false,
+                    "Resume the session when Kestrel restarts",
+                    vec![
+                        muted(
+                            &t,
+                            "After quitting, a crash or an update; timed sessions keep their end time",
+                        )
+                        .into_any_element(),
+                    ],
+                    div()
+                        .id("awake-resume")
+                        .cursor_pointer()
+                        .on_click(|_, _, cx| {
+                            set_awake_settings(cx, |s| {
+                                s.resume_after_restart = !s.resume_after_restart
+                            })
+                        })
+                        .child(checkbox(&t, prefs.resume_after_restart, true)),
+                ))
+                .child(rule_row(
+                    &t,
+                    false,
                     format!("End session automatically when battery drops below {threshold}%"),
                     vec![muted(&t, battery_note).into_any_element()],
                     div()

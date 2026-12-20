@@ -231,6 +231,31 @@ pub struct AwakeSettings {
     pub app_trigger: bool,
     /// Bundle ids (`com.apple.dt.Xcode`) or CLI process names (`cargo`).
     pub watched_apps: Vec<String>,
+    /// Restore a manual session that was still running when Kestrel quit, crashed or
+    /// relaunched for an update (ADR-0065).
+    pub resume_after_restart: bool,
+    /// The running manual session, kept so it can be restored at launch.
+    pub active: Option<SavedSession>,
+}
+
+/// A manual session as saved in settings.json.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedSession {
+    pub preset: Preset,
+    /// Wall-clock end (Unix seconds); `None` = indefinite.
+    pub ends_at: Option<u64>,
+}
+
+impl SavedSession {
+    /// What is left of the session at `now` (Unix seconds): `None` if it already ended,
+    /// `Some(None)` for an indefinite one.
+    pub fn remaining(&self, now: u64) -> Option<Option<Duration>> {
+        match self.ends_at {
+            None => Some(None),
+            Some(end) if end > now => Some(Some(Duration::from_secs(end - now))),
+            Some(_) => None,
+        }
+    }
 }
 
 impl Default for AwakeSettings {
@@ -247,6 +272,8 @@ impl Default for AwakeSettings {
                 "com.apple.dt.Xcode".into(),
                 "com.docker.docker".into(),
             ],
+            resume_after_restart: true,
+            active: None,
         }
     }
 }
@@ -267,6 +294,41 @@ pub fn set_awake_settings(cx: &mut App, f: impl FnOnce(&mut AwakeSettings)) {
     f(&mut s);
     update_settings(cx, |all| all.set_module(ID, &s));
     sync_app_trigger(cx);
+}
+
+fn unix_now() -> u64 {
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// Record (or clear) the running manual session in settings.json; skips the write when
+/// nothing changed.
+fn save_active(active: Option<SavedSession>, cx: &mut App) {
+    let mut s = awake_settings(cx);
+    if s.active == active {
+        return;
+    }
+    s.active = active;
+    update_settings(cx, |all| all.set_module(ID, &s));
+}
+
+/// Restore the session saved at quit, if the setting allows and it has not ended.
+fn resume_saved(cx: &mut App) {
+    let prefs = awake_settings(cx);
+    let Some(saved) = prefs.active else {
+        return;
+    };
+    if status(cx).is_some() {
+        return;
+    }
+    match (prefs.resume_after_restart, saved.remaining(unix_now())) {
+        (true, Some(left)) => {
+            log::info!("keep awake: resuming {}", saved.preset.long_label());
+            begin(Reason::Manual(saved.preset), left, cx);
+        }
+        _ => save_active(None, cx),
+    }
 }
 
 /// Why a session is running.
@@ -392,11 +454,25 @@ fn begin(reason: Reason, duration: Option<Duration>, cx: &mut App) {
         .battery_guard
         .then(|| battery_guard(prefs.battery_threshold, &mut tasks, cx))
         .flatten();
+    let ends_at = duration.map(|d| SystemTime::now() + d);
+    if let Reason::Manual(preset) = reason {
+        save_active(
+            Some(SavedSession {
+                preset,
+                ends_at: ends_at.and_then(|t| {
+                    t.duration_since(SystemTime::UNIX_EPOCH)
+                        .ok()
+                        .map(|d| d.as_secs())
+                }),
+            }),
+            cx,
+        );
+    }
     let state = cx.default_global::<AwakeState>();
     state.notice = None;
     state.session = Some(Session {
         reason,
-        ends_at: duration.map(|d| SystemTime::now() + d),
+        ends_at,
         _assertion: assertion,
         _tasks: tasks,
         _battery: battery,
@@ -487,6 +563,8 @@ fn end(why: Option<String>, cx: &mut App) {
     if why.is_some() {
         state.notice = why;
     }
+    // Ended on purpose (Stop, timer, battery, trigger): nothing to restore next launch.
+    save_active(None, cx);
     kestrel_platform::set_status_item_active(false);
     cx.refresh_windows();
 }
@@ -764,6 +842,7 @@ impl Module for AwakeModule {
     }
 
     fn activate(&self, cx: &mut App) {
+        resume_saved(cx);
         sync_app_trigger(cx);
         refresh_battery(cx);
     }
@@ -961,6 +1040,22 @@ mod tests {
         let d = until_local(t0, 8, 0, fwd);
         assert_eq!(d, Duration::from_secs(9 * 3600));
         assert_eq!(fwd(t0 + d), (8, 0));
+    }
+
+    #[test]
+    fn saved_session_remaining() {
+        let indefinite = SavedSession {
+            preset: Preset::Indefinite,
+            ends_at: None,
+        };
+        assert_eq!(indefinite.remaining(1_000), Some(None));
+        let timed = SavedSession {
+            preset: Preset::Minutes(60),
+            ends_at: Some(1_000),
+        };
+        assert_eq!(timed.remaining(400), Some(Some(Duration::from_secs(600))));
+        assert_eq!(timed.remaining(1_000), None);
+        assert_eq!(timed.remaining(2_000), None);
     }
 
     #[test]

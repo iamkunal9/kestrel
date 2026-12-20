@@ -64,6 +64,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0062](0062-mit-licence-third-party-notices.md) | MIT licence for Kestrel; generated third-party notices shipped in the app | Accepted | 2026-12-20 |
 | [0063](0063-dev-cert-minimal-keychain-access.md) | dev-cert.sh grants codesign access to its own key only; no partition-list changes | Accepted | 2026-12-20 |
 | [0064](0064-signed-self-updater.md) | Signed self-updater: P-256 manifest signature, same-signer code check, atomic swap | Accepted | 2026-12-20 |
+| [0065](0065-resume-keep-awake-after-restart.md) | Resume a manual Keep Awake session after Kestrel restarts | Accepted | 2026-12-20 |
 
 ## Known decisions without an ADR yet
 - Closed-lid keep-awake (needs a privileged helper: `SMAppService.daemon` or sudoers rule for `pmset -a disablesleep`, plus a crash-safe watchdog) — out of v1 per ADR-0017.
