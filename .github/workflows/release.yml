@@ -55,6 +55,8 @@ jobs:
       # bundle.sh sees Xcode's `metal` and builds without dev-shaders.
       - name: Build, sign and write the update manifest
         run: |
+          # actions/checkout stores the tag without its message; fetch the tag object.
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
           notes=$(git tag -l --format='%(contents:subject)' "$GITHUB_REF_NAME")
           [[ -n "$notes" && "$notes" != "$(git log -1 --format=%s)" ]] || notes="Kestrel $VERSION"
           KESTREL_SIGN_IDENTITY="Kestrel Release" \
