@@ -436,8 +436,6 @@ pub fn configure_overlay(
 #[cfg(feature = "voice")]
 pub mod voice {
     use super::*;
-    use std::sync::atomic::{AtomicBool, AtomicU64};
-
     /// Native format of the microphone stream (interleaved f32).
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub struct AudioFormat {
@@ -490,49 +488,8 @@ pub mod voice {
         }
     }
 
-    pub struct HttpRequest {
-        pub method: &'static str,
-        pub url: String,
-        pub headers: Vec<(String, String)>,
-        pub body: Vec<u8>,
-        pub timeout: Duration,
-    }
-
-    pub struct HttpResponse {
-        pub status: u16,
-        pub body: Vec<u8>,
-    }
-
-    /// Blocking HTTP(S) request with the system stack. `progress` receives bytes received
-    /// so far; setting `cancel` aborts. Call from a background thread.
-    pub fn http_send(
-        req: &HttpRequest,
-        progress: Option<&AtomicU64>,
-        cancel: Option<&AtomicBool>,
-    ) -> Result<HttpResponse, PlatformError> {
-        imp::voice::http_send(req, progress, cancel)
-    }
-
-    /// Streaming HTTP(S) request for large downloads (ADR-0042): `on_data(status, bytes)`
-    /// gets the body piece by piece as it arrives; return false to stop early. There is no
-    /// total deadline, only `idle` (no bytes for that long fails). Returns the status.
-    /// Call from a background thread.
-    pub fn http_stream(
-        req: &HttpRequest,
-        idle: Duration,
-        cancel: Option<&AtomicBool>,
-        on_data: &mut dyn FnMut(u16, &[u8]) -> bool,
-    ) -> Result<u16, PlatformError> {
-        imp::voice::http_stream(req, idle, cancel, on_data)
-    }
-
-    pub fn sha256(data: &[u8]) -> [u8; 32] {
-        imp::voice::sha256(data)
-    }
-
-    pub fn sha256_file(path: &std::path::Path) -> Result<[u8; 32], PlatformError> {
-        imp::voice::sha256_file(path)
-    }
+    // HTTP and hashing live in `net` (also used by the updater); re-exported for voice.
+    pub use crate::net::{HttpRequest, HttpResponse, http_send, http_stream, sha256, sha256_file};
 
     /// `KESTREL_NO_KEYCHAIN` (isolated test runs) keeps every voice secret call away from
     /// the real Keychain: reads find nothing, writes and deletes fail.
@@ -580,6 +537,101 @@ pub mod voice {
     /// Display (id as in `DisplayGeometry::id`) holding the frontmost app's window.
     pub fn focused_display() -> Option<u32> {
         imp::voice::focused_display()
+    }
+}
+
+/// HTTPS with the system stack and SHA-256 (ADR-0021, ADR-0064). Call the blocking
+/// functions from a background thread.
+pub mod net {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicU64};
+
+    pub struct HttpRequest {
+        pub method: &'static str,
+        pub url: String,
+        pub headers: Vec<(String, String)>,
+        pub body: Vec<u8>,
+        pub timeout: Duration,
+    }
+
+    pub struct HttpResponse {
+        pub status: u16,
+        pub body: Vec<u8>,
+    }
+
+    /// Blocking HTTP(S) request. `progress` receives bytes received so far; setting
+    /// `cancel` aborts.
+    pub fn http_send(
+        req: &HttpRequest,
+        progress: Option<&AtomicU64>,
+        cancel: Option<&AtomicBool>,
+    ) -> Result<HttpResponse, PlatformError> {
+        imp::http::send(req, progress, cancel)
+    }
+
+    /// Streaming HTTP(S) request for large downloads (ADR-0042): `on_data(status, bytes)`
+    /// gets the body piece by piece as it arrives; return false to stop early. There is no
+    /// total deadline, only `idle` (no bytes for that long fails). Returns the status.
+    pub fn http_stream(
+        req: &HttpRequest,
+        idle: Duration,
+        cancel: Option<&AtomicBool>,
+        on_data: &mut dyn FnMut(u16, &[u8]) -> bool,
+    ) -> Result<u16, PlatformError> {
+        imp::http::stream(req, idle, cancel, on_data)
+    }
+
+    pub fn sha256(data: &[u8]) -> [u8; 32] {
+        imp::sha256::sha256(data)
+    }
+
+    pub fn sha256_file(path: &std::path::Path) -> Result<[u8; 32], PlatformError> {
+        imp::sha256::sha256_file(path)
+    }
+}
+
+/// Self-update primitives (ADR-0064): manifest signature check, code-signature check of a
+/// downloaded bundle against the running app, atomic swap and relaunch.
+pub mod update {
+    use super::*;
+    use std::path::Path;
+
+    /// True if `sig_der` (ASN.1 DER ECDSA, as written by `openssl dgst -sha256 -sign`) is a
+    /// valid P-256 signature of `message` under `public_key` (65-byte uncompressed point).
+    pub fn verify_signature(public_key: &[u8], message: &[u8], sig_der: &[u8]) -> bool {
+        imp::update::verify_signature(public_key, message, sig_der)
+    }
+
+    /// The `.app` this process runs from, if any (`None` for a bare binary).
+    pub fn running_bundle() -> Option<PathBuf> {
+        imp::update::running_bundle()
+    }
+
+    /// Strictly validates the signature of the bundle at `app` (all nested code, no
+    /// unsigned resources) and requires it to satisfy the running app's designated
+    /// requirement: same identifier, same signing certificate (or Team ID).
+    pub fn check_same_signer(app: &Path) -> Result<(), PlatformError> {
+        imp::update::check_same_signer(app)
+    }
+
+    /// As `check_same_signer`, against an explicit requirement (tests, diagnostics).
+    pub fn check_requirement(app: &Path, requirement: &str) -> Result<(), PlatformError> {
+        imp::update::check_requirement(app, requirement)
+    }
+
+    /// Atomically exchanges two paths on the same volume (`renamex_np` RENAME_SWAP).
+    pub fn swap(a: &Path, b: &Path) -> Result<(), PlatformError> {
+        imp::update::swap(a, b)
+    }
+
+    /// True if this process may create entries in `dir`.
+    pub fn writable(dir: &Path) -> bool {
+        imp::update::writable(dir)
+    }
+
+    /// Opens `app` once this process has exited (a detached `/bin/sh` waits for our pid).
+    pub fn relaunch_after_exit(app: &Path) -> Result<(), PlatformError> {
+        imp::update::relaunch_after_exit(app)
     }
 }
 

@@ -122,3 +122,75 @@ pub mod instance {
 pub fn system_accent() -> Option<u32> {
     None
 }
+
+pub mod http {
+    use crate::PlatformError;
+    use crate::net::{HttpRequest, HttpResponse};
+    use std::sync::atomic::{AtomicBool, AtomicU64};
+    use std::time::Duration;
+
+    fn unsupported<T>() -> Result<T, PlatformError> {
+        Err(PlatformError(
+            "HTTP is not implemented on this OS yet".into(),
+        ))
+    }
+    pub fn send(
+        _: &HttpRequest,
+        _: Option<&AtomicU64>,
+        _: Option<&AtomicBool>,
+    ) -> Result<HttpResponse, PlatformError> {
+        unsupported()
+    }
+    pub fn stream(
+        _: &HttpRequest,
+        _: Duration,
+        _: Option<&AtomicBool>,
+        _: &mut dyn FnMut(u16, &[u8]) -> bool,
+    ) -> Result<u16, PlatformError> {
+        unsupported()
+    }
+}
+
+pub mod sha256 {
+    use crate::PlatformError;
+    pub fn sha256(_: &[u8]) -> [u8; 32] {
+        [0; 32]
+    }
+    pub fn sha256_file(_: &std::path::Path) -> Result<[u8; 32], PlatformError> {
+        Err(PlatformError(
+            "SHA-256 is not implemented on this OS yet".into(),
+        ))
+    }
+}
+
+pub mod update {
+    use crate::PlatformError;
+    use std::path::{Path, PathBuf};
+
+    fn unsupported<T>() -> Result<T, PlatformError> {
+        Err(PlatformError(
+            "self-update is not implemented on this OS yet".into(),
+        ))
+    }
+    pub fn verify_signature(_: &[u8], _: &[u8], _: &[u8]) -> bool {
+        false
+    }
+    pub fn running_bundle() -> Option<PathBuf> {
+        None
+    }
+    pub fn check_same_signer(_: &Path) -> Result<(), PlatformError> {
+        unsupported()
+    }
+    pub fn check_requirement(_: &Path, _: &str) -> Result<(), PlatformError> {
+        unsupported()
+    }
+    pub fn swap(_: &Path, _: &Path) -> Result<(), PlatformError> {
+        unsupported()
+    }
+    pub fn writable(_: &Path) -> bool {
+        false
+    }
+    pub fn relaunch_after_exit(_: &Path) -> Result<(), PlatformError> {
+        unsupported()
+    }
+}

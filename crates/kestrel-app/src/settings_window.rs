@@ -371,14 +371,7 @@ impl SettingsContent {
                             ),
                     )
                     .child(crate::login_item::row(t, false, cx))
-                    .child(
-                        row(
-                            false,
-                            "Check for signed updates automatically",
-                            Some("Auto-update is deferred (ADR-0023)"),
-                        )
-                        .child(checkbox(t, false, false)),
-                    ),
+                    .child(crate::update::settings_row(t, cx)),
             )
             .child(section_title(t, "Modules"))
             .child(

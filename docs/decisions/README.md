@@ -26,7 +26,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0020](0020-ocr-vision-helper-process.md) | OCR and QR via Apple Vision in a short-lived helper process; PII blur with `regex` | Accepted | 2026-12-19 |
 | [0021](0021-voice-engines-capture.md) | Voice: Apple SpeechTranscriber default, optional whisper-rs, OpenAI-compatible cloud, cpal while dictating | Accepted | 2026-12-19 |
 | [0022](0022-packaging-signing-macos-floor.md) | Packaging with `scripts/bundle.sh`, stable signing, notarization; arm64-only, macOS 14 floor | Accepted (bundle id and signing fallback recorded in 0036) | 2026-12-19 |
-| [0023](0023-auto-update-deferred.md) | Auto-update deferred; later a hand-rolled signed updater instead of Sparkle | Accepted | 2026-12-19 |
+| [0023](0023-auto-update-deferred.md) | Auto-update deferred; later a hand-rolled signed updater instead of Sparkle | Superseded by 0064 | 2026-12-19 |
 | [0024](0024-clipboard-encryption-crate-keychain-and-retention-defaults.md) | Clipboard history: `chacha20poly1305` dependency, Keychain via raw Security FFI, persisted by default with 7-day retention | Accepted | 2026-12-19 |
 | [0025](0025-module-primary-action-hook.md) | `Module::primary_action` for the popover footer button | Accepted | 2026-12-19 |
 | [0028](0028-capture-gpui-overlay-raw-cg-imageio.md) | Capture implementation: GPUI freeze overlay via `configure_overlay`, raw CoreGraphics/ImageIO FFI, BGRA `CapturedImage` | Accepted | 2026-12-19 |
@@ -63,6 +63,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0061](0061-release-hardening-dev-hooks-logs-licence-gate.md) | Release hardening: dev hooks behind a feature, private redacted logs, CI licence gate | Accepted | 2026-12-20 |
 | [0062](0062-mit-licence-third-party-notices.md) | MIT licence for Kestrel; generated third-party notices shipped in the app | Accepted | 2026-12-20 |
 | [0063](0063-dev-cert-minimal-keychain-access.md) | dev-cert.sh grants codesign access to its own key only; no partition-list changes | Accepted | 2026-12-20 |
+| [0064](0064-signed-self-updater.md) | Signed self-updater: P-256 manifest signature, same-signer code check, atomic swap | Accepted | 2026-12-20 |
 
 ## Known decisions without an ADR yet
 - Closed-lid keep-awake (needs a privileged helper: `SMAppService.daemon` or sudoers rule for `pmset -a disablesleep`, plus a crash-safe watchdog) — out of v1 per ADR-0017.

@@ -11,6 +11,7 @@ Kestrel is a working name and the app is pre-release.
 - **Voice dictation.** Hold fn (Globe) to dictate and release to paste at the cursor, or toggle with a shortcut. Engines: Apple's on-device speech recognition (default), an optional local whisper.cpp engine (build feature `whisper`), or any OpenAI-compatible cloud transcription API with your own key.
 - **Keep awake.** Keep the Mac or the display awake for a set time, indefinitely, while an app runs or while a file downloads, with an optional stop at low battery.
 - **Command deck.** A popover from the menu-bar icon with a card per module, a unified search (⌘K) and a recent-activity feed. Right-click the icon for Settings, Launch at Login and Quit.
+- **Signed updates.** Checks for a new release about once a day and offers "Install & Relaunch". Every update must carry the project's signature and the same code signature as the installed app, or it is refused (ADR-0064).
 
 ## Requirements
 
@@ -53,7 +54,7 @@ Files & Folders prompts can appear when screenshots are saved to Desktop or anot
 
 ## Privacy: what is stored where
 
-Kestrel has no account, analytics, telemetry or update check. It only goes on the network for cloud dictation (if you choose it), whisper model downloads (whisper builds only) and the speech assets macOS itself downloads for Apple's engine.
+Kestrel has no account, analytics or telemetry. It only goes on the network for the update check, cloud dictation (if you choose it), whisper model downloads (whisper builds only) and the speech assets macOS itself downloads for Apple's engine. The update check is a plain download of `latest.json` from this project's GitHub Releases about once a day (no identifiers sent beyond what any HTTPS request carries); turn it off in Settings › General.
 
 | Data | Where | Notes |
 |---|---|---|
@@ -65,6 +66,7 @@ Kestrel has no account, analytics, telemetry or update check. It only goes on th
 | Voice audio | RAM only | Discarded after transcription. With the cloud engine, the recording is sent to the configured provider (default `https://api.openai.com/v1`) under that provider's terms. Apple's engine runs on this Mac. |
 | Whisper models | `~/Library/Application Support/Kestrel/models/` | Only in builds with the `whisper` feature. |
 | Globe key backup | `~/Library/Application Support/Kestrel/globe-key-backup.txt` | Your original fn-key setting, saved before Kestrel changes it. |
+| Update downloads | `~/Library/Caches/Kestrel/update/` | Deleted after each install attempt. |
 | Logs | `~/Library/Logs/Kestrel/kestrel.log` (rotated) | Diagnostic messages, level `warn` by default (`KESTREL_LOG` raises it). |
 
 ## Default shortcuts

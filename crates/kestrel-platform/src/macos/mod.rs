@@ -4,6 +4,7 @@ pub mod clipboard;
 mod displays;
 pub mod fn_tap;
 pub mod hotkeys;
+pub mod http;
 pub(crate) mod imageio;
 pub mod input;
 pub mod instance;
@@ -12,7 +13,9 @@ mod metrics;
 pub mod overlay;
 pub mod permissions;
 mod power;
+pub mod sha256;
 mod status_item;
+pub mod update;
 #[cfg(feature = "voice")]
 pub mod voice;
 pub mod watch;

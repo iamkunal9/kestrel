@@ -1,9 +1,9 @@
-//! Blocking HTTP over NSURLSession (system TLS, proxies; 0 B of TLS code, ADR-0021).
+//! Blocking HTTP over NSURLSession (system TLS, proxies; 0 B of TLS code, ADR-0021, ADR-0064).
 //! Call from a background thread: `send` waits on the completion handler; `stream`
 //! hands the body over piece by piece through a session delegate (ADR-0042).
 
 use crate::PlatformError;
-use crate::voice::{HttpRequest, HttpResponse};
+use crate::net::{HttpRequest, HttpResponse};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, NSObject};

@@ -10,6 +10,7 @@ mod onboarding;
 mod popover;
 mod settings_window;
 mod telemetry;
+mod update;
 mod window_keys;
 
 use gpui::{ActivationPolicy, App, Global, QuitMode};
@@ -198,6 +199,8 @@ fn main() {
             .detach();
             // So the menu's Launch at Login checkmark is right on first open.
             login_item::refresh(cx);
+            // Daily signed-update check, first one ~90 s after launch (ADR-0064).
+            update::schedule(cx);
         });
 }
 

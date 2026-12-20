@@ -707,6 +707,7 @@ impl Render for Popover {
         let t = Theme::get(cx);
         let c = t.colors;
         let header = self.header(&t, cx);
+        let update = crate::update::popover_banner(&t, cx);
         div()
             .id("popover")
             .size_full()
@@ -720,6 +721,7 @@ impl Render for Popover {
             .text_color(c.on_surface)
             .t_body_md()
             .child(header)
+            .children(update)
             // Reused as is unless the body itself was notified or windows were refreshed.
             .child(
                 self.body

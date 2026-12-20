@@ -1,6 +1,6 @@
 # 0023. Auto-update deferred; later a hand-rolled signed updater instead of Sparkle
 
-- **Status:** Accepted
+- **Status:** Superseded by 0064
 - **Date:** 2026-12-19
 
 ## Context

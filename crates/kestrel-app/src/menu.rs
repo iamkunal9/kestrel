@@ -8,6 +8,7 @@ const OPEN: u32 = 1;
 const SETTINGS: u32 = 2;
 const LOGIN: u32 = 3;
 const QUIT: u32 = 4;
+const UPDATES: u32 = 5;
 
 pub fn entries(cx: &App) -> Vec<MenuEntry> {
     let login = crate::login_item::cached_status(cx);
@@ -29,6 +30,7 @@ pub fn entries(cx: &App) -> Vec<MenuEntry> {
         MenuEntry::Separator,
         item(OPEN, "Open Kestrel", None, false, true),
         item(SETTINGS, "Settings…", Some(","), false, true),
+        item(UPDATES, "Check for Updates…", None, false, true),
         MenuEntry::Separator,
         // Disabled when not running from the signed app bundle (SMAppService needs it).
         item(
@@ -50,6 +52,10 @@ pub fn handle(tag: u32, cx: &mut App) {
         LOGIN => {
             crate::login_item::toggle(cx);
             crate::login_item::refresh(cx);
+        }
+        UPDATES => {
+            crate::update::check(true, cx);
+            crate::settings_window::open(Some("general"), cx);
         }
         QUIT => cx.quit(),
         _ => {}

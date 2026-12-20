@@ -7,6 +7,7 @@ pub mod feed;
 pub mod format;
 pub mod fuzzy;
 pub mod settings;
+pub mod update;
 
 pub use feed::{FeedItem, FeedKind};
 pub use fuzzy::{Match, PreparedQuery, score};

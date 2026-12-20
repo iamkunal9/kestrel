@@ -30,6 +30,10 @@ pub struct Settings {
     pub launch_at_login: bool,
     /// First-run welcome window was shown (ADR-0039).
     pub onboarded: bool,
+    /// Check GitHub Releases for a signed update about once a day (ADR-0064).
+    pub check_for_updates: bool,
+    /// Unix time (s) of the last successful update check.
+    pub last_update_check: u64,
     /// Module ids the user switched off.
     pub disabled_modules: Vec<String>,
     /// User-chosen global shortcuts, hotkey id → chord ("cmd-shift-v"); "" disables.
@@ -47,6 +51,8 @@ impl Default for Settings {
             use_system_accent: false,
             launch_at_login: false,
             onboarded: false,
+            check_for_updates: true,
+            last_update_check: 0,
             disabled_modules: Vec::new(),
             hotkeys: BTreeMap::new(),
             modules: BTreeMap::new(),
@@ -97,6 +103,8 @@ impl Settings {
         field!(use_system_accent);
         field!(launch_at_login);
         field!(onboarded);
+        field!(check_for_updates);
+        field!(last_update_check);
         field!(disabled_modules);
         field!(hotkeys);
         field!(modules);

@@ -1,8 +1,7 @@
 //! Voice services on not-yet-supported OSes: everything reports "unavailable" (ADR-0004).
 
 use crate::PlatformError;
-use crate::voice::{AudioFormat, AudioSink, HttpRequest, HttpResponse, SpeechEngine};
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use crate::voice::{AudioFormat, AudioSink, SpeechEngine};
 use std::time::Duration;
 
 fn unsupported<T>() -> Result<T, PlatformError> {
@@ -33,20 +32,6 @@ impl SpeechSession {
     }
 }
 
-pub fn http_send(
-    _: &HttpRequest,
-    _: Option<&AtomicU64>,
-    _: Option<&AtomicBool>,
-) -> Result<HttpResponse, PlatformError> {
-    unsupported()
-}
-
-pub fn sha256(_: &[u8]) -> [u8; 32] {
-    [0; 32]
-}
-pub fn sha256_file(_: &std::path::Path) -> Result<[u8; 32], PlatformError> {
-    unsupported()
-}
 pub fn secret_get(_: &str, _: &str) -> Option<String> {
     None
 }
@@ -67,13 +52,5 @@ pub fn apply_fn_usage(_: i64) -> bool {
 }
 pub fn focused_display() -> Option<u32> {
     None
-}
-pub fn http_stream(
-    _: &HttpRequest,
-    _: Duration,
-    _: Option<&AtomicBool>,
-    _: &mut dyn FnMut(u16, &[u8]) -> bool,
-) -> Result<u16, PlatformError> {
-    unsupported()
 }
 pub fn set_overlay_clickable(_: *mut std::ffi::c_void, _: bool) {}

@@ -4,18 +4,14 @@
 mod capture;
 mod focus;
 mod globe;
-mod http;
 mod keychain;
-mod sha256;
 mod speech;
 mod window;
 
 pub use capture::AudioInput;
 pub use focus::focused_display;
 pub use globe::{apply_fn_usage, read_fn_usage, write_fn_usage};
-pub use http::{send as http_send, stream as http_stream};
 pub use keychain::{secret_delete, secret_get, secret_set};
-pub use sha256::{sha256, sha256_file};
 pub use speech::{SpeechSession, speech_engine};
 pub use window::set_overlay_clickable;
 
