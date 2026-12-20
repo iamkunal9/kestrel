@@ -68,9 +68,15 @@ pub struct Service {
     /// Bumped whenever searchable content switches (engine opened, index rebuilt), so an
     /// open launcher re-runs its query.
     pub generation: u64,
+    /// Pending rebuild after a settings change; replaced on every change (debounce).
+    settle: Option<Task<()>>,
     _settings: Option<Subscription>,
 }
 impl Global for Service {}
+
+/// Wait this long after the last folder, exclusion or hidden-files change before
+/// re-indexing, so flipping several switches costs one rebuild, not one each.
+const SETTLE: Duration = Duration::from_millis(2500);
 
 struct Paths {
     index: PathBuf,
@@ -128,9 +134,25 @@ pub fn activate(cx: &mut App) {
         let changed = cx
             .try_global::<Service>()
             .is_some_and(|s| s.active && s.config.as_ref() != Some(&now));
-        if changed {
-            log::info!("launcher: index settings changed");
-            restart(cx);
+        if !changed {
+            return;
+        }
+        let task = cx.spawn(async move |cx| {
+            cx.background_executor().timer(SETTLE).await;
+            cx.update(|cx| {
+                // Still different once things settled (a switch flipped back cancels it).
+                let now = current_config(cx);
+                if service(cx).is_some_and(|s| s.config.as_ref() != Some(&now)) {
+                    log::info!("launcher: index settings changed");
+                    restart(cx);
+                }
+                if let Some(s) = service(cx) {
+                    s.settle = None;
+                }
+            });
+        });
+        if let Some(s) = service(cx) {
+            s.settle = Some(task);
         }
     });
     cx.set_global(Service {

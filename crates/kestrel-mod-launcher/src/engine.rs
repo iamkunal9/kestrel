@@ -491,7 +491,11 @@ impl<F: FsOps> Engine<F> {
             return;
         }
         match self.fs.list_dir(dir) {
-            Ok(listing) => {
+            Ok(mut listing) => {
+                listing.retain(|(name, kind, _)| {
+                    !matches!(kind, EntryKind::File | EntryKind::Symlink)
+                        || self.rules.keeps_file(name)
+                });
                 let decide = decide_fn(&self.rules);
                 if let Some(diff) =
                     self.overlay
@@ -515,7 +519,8 @@ impl<F: FsOps> Engine<F> {
         let cancel = AtomicBool::new(false);
         let decide = decide_fn(&self.rules);
         let walk = self.fs.walk(&[path.to_path_buf()], &decide, &cancel);
-        self.overlay.graft_walk(&self.index, id, &walk.entries);
+        let entries = crate::rules::filter_files(walk.entries, &self.rules);
+        self.overlay.graft_walk(&self.index, id, &entries);
     }
 
     /// Write base + overlay into a new index file and switch to it.
@@ -643,6 +648,8 @@ fn crawl_and_write(
     let started = std::time::Instant::now();
     let walk = fs.walk(roots, &decide, &cancel);
     let crawled = walk.entries.len();
+    let errors = walk.errors;
+    let entries = crate::rules::filter_files(walk.entries, rules);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -652,9 +659,8 @@ fn crawl_and_write(
         last_event_id,
         created: now_secs(),
     };
-    let n = index::write(path, &walk.entries, &meta)?;
-    let errors = walk.errors;
-    drop(walk);
+    let n = index::write(path, &entries, &meta)?;
+    drop(entries);
     let secs = started.elapsed().as_secs_f64();
     log::info!("launcher index built: {n} of {crawled} entries in {secs:.1}s");
     Ok(BuildReport {

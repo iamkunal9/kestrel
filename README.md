@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/hero.svg" alt="Kestrel: keep awake, screenshots and OCR, hold-fn dictation and clipboard history in one menu-bar app" width="100%">
+  <img src="docs/assets/hero.svg" alt="Kestrel: launcher, keep awake, screenshots and OCR, hold-fn dictation and clipboard history in one menu-bar app" width="100%">
 </p>
 
 <p align="center">
@@ -9,7 +9,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-111" alt="MIT licence"></a>
 </p>
 
-**Kestrel** is one small native menu-bar app that does the job of four: keep-awake, screenshots, dictation and clipboard history. Rust + [GPUI](https://github.com/zed-industries/gpui), no webview, about 10 MB of memory and no CPU while idle.
+**Kestrel** is one small native menu-bar app that does the job of five: a launcher, keep-awake, screenshots, dictation and clipboard history. Rust + [GPUI](https://github.com/zed-industries/gpui), no webview, about 10 MB of memory and no CPU while idle.
 
 ## What it does
 
@@ -17,7 +17,7 @@
 - **Screenshots** — area or full screen, annotate, pin, copy text or QR codes (Apple Vision, on-device). Can blur API keys and emails before you share.
 - **Dictation** — hold <kbd>fn</kbd>, speak, let go: the text is pasted where you type. Apple's on-device engine, offline Parakeet / Cohere models, or your own OpenAI-compatible key.
 - **Clipboard history** — text, links, images and files, searchable, pinnable, encrypted on disk. Password-manager copies are never written to disk.
-- **Launcher** — <kbd>⌘ Space</kbd> finds apps, files, folders and Kestrel commands as you type, from its own index (works with Spotlight indexing off). Desktop, Documents and other protected folders are searched only once you turn them on.
+- **Launcher** — <kbd>⌘ Space</kbd> finds apps, files, folders and Kestrel commands as you type, from its own index of file names (never contents; works with Spotlight indexing off). Skips `node_modules`, `.git`, build folders and hidden files. Desktop, Documents and Downloads are searched once you allow it.
 
 Everything sits behind one popover (<kbd>⌥ Space</kbd>) with a search across all of it.
 

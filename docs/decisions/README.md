@@ -73,6 +73,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0071](0071-dev-and-official-build-flavours.md) | "Kestrel Dev" build flavour (own bundle id, data, Keychain items, icon; no auto-update) runs next to the installed app | Accepted | 2026-12-21 |
 | [0072](0072-launcher-file-index.md) | Launcher file search: own pruned index (mmap'd flat file, overlay, FSEvents), no Spotlight; memchr + memmap2 | Accepted | 2026-12-21 |
 | [0073](0073-launcher-window-helper-process-protected-folders.md) | Launcher window and module: index built by a low-priority helper process, protected folders opt-in, ⌘Space next to Spotlight | Accepted | 2026-12-21 |
+| [0074](0074-launcher-hidden-files-settle-folder-hint.md) | Launcher: hidden files off by default, settle 2.5 s before re-indexing, in-launcher Desktop/Documents/Downloads hint | Accepted | 2026-12-21 |
 
 ## Known decisions without an ADR yet
 - Settled on 2026-12-19 with the user's "use the recommended defaults": cloud voice provider (ADR-0032), clipboard persistence default (ADR-0024), Globe-key onboarding (ADR-0033), product name (ADR-0007).

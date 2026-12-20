@@ -1,11 +1,11 @@
 //! Crawl exclusion rules (ADR-0072). About 80% of a home folder is caches,
 //! dependencies and dot-folders nobody searches for by name; they never enter the index.
 
-use kestrel_platform::fsindex::Visit;
+use kestrel_platform::fsindex::{EntryKind, NO_PARENT, Visit, WalkEntry};
 use std::path::{Path, PathBuf};
 
 /// Bump when the built-in rules change, so existing indexes are rebuilt.
-const RULES_VERSION: u32 = 1;
+const RULES_VERSION: u32 = 2;
 
 /// Directory names never descended into or indexed.
 const SKIP_NAMES: &[&str] = &[
@@ -71,7 +71,19 @@ pub struct Rules {
     /// Extra roots inside `~/Library` (iCloud Drive, cloud storage) whose events must
     /// not be dropped by the `~/Library` exclusion.
     included: Vec<PathBuf>,
+    /// Index files whose names start with `.` (off by default: `.gitignore`, `.env` and
+    /// friends are noise in a launcher, and their names can be revealing on screen).
+    include_hidden: bool,
 }
+
+/// Files never indexed, whatever the hidden-files setting: Finder and system droppings
+/// (`Icon\r` is Finder's custom-folder-icon file).
+const SYSTEM_FILES: &[&str] = &[
+    ".DS_Store",
+    ".localized",
+    "Icon\r",
+    ".com.apple.timemachine.donotpresent",
+];
 
 impl Rules {
     /// Built-in rules for a user whose home folder is `home`.
@@ -81,6 +93,7 @@ impl Rules {
             extra_paths: Vec::new(),
             extra_names: Vec::new(),
             included: Vec::new(),
+            include_hidden: false,
         }
     }
 
@@ -136,6 +149,20 @@ impl Rules {
             return Visit::Leaf;
         }
         Visit::Descend
+    }
+
+    /// Also index hidden files (names starting with `.`). Hidden folders stay skipped.
+    pub fn with_hidden_files(mut self, on: bool) -> Self {
+        self.include_hidden = on;
+        self
+    }
+
+    /// Whether a file (or symlink) with this name is indexed.
+    pub fn keeps_file(&self, name: &str) -> bool {
+        if SYSTEM_FILES.contains(&name) {
+            return false;
+        }
+        self.include_hidden || !name.starts_with('.')
     }
 
     /// True when a directory with this name is never indexed.
@@ -202,6 +229,9 @@ impl Rules {
             h.write(p.as_os_str().as_encoded_bytes());
             h.write(b"\0");
         }
+        if self.include_hidden {
+            h.write(b"\0hidden");
+        }
         if !self.included.is_empty() {
             h.write(b"\0included");
             for p in &self.included {
@@ -214,6 +244,37 @@ impl Rules {
 }
 
 /// True for package directories (`.app`, `.framework`, …) shown as one item.
+/// Drop files (and symlinks) the rules don't keep from a crawl, renumbering parents.
+/// Only leaves are removed, so every remaining entry's parent survives.
+pub fn filter_files(entries: Vec<WalkEntry>, rules: &Rules) -> Vec<WalkEntry> {
+    let keep = |e: &WalkEntry| {
+        e.parent == NO_PARENT
+            || !matches!(e.kind, EntryKind::File | EntryKind::Symlink)
+            || rules.keeps_file(&e.name)
+    };
+    if entries.iter().all(keep) {
+        return entries;
+    }
+    let mut new_id = vec![NO_PARENT; entries.len()];
+    let mut next = 0u32;
+    for (i, e) in entries.iter().enumerate() {
+        if keep(e) {
+            new_id[i] = next;
+            next += 1;
+        }
+    }
+    entries
+        .into_iter()
+        .filter(|e| keep(e))
+        .map(|mut e| {
+            if e.parent != NO_PARENT {
+                e.parent = new_id[e.parent as usize];
+            }
+            e
+        })
+        .collect()
+}
+
 pub fn is_bundle_name(name: &str) -> bool {
     match name.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() => {
@@ -336,5 +397,50 @@ mod tests {
         assert!(r.excludes(Path::new("/home/u/A.app/Contents")));
         assert!(!r.excludes(Path::new("/home/u/A.app")));
         assert!(!r.excludes(Path::new("/home/u/Documents/notes")));
+    }
+
+    #[test]
+    fn hidden_files_are_off_by_default_and_system_files_always() {
+        let r = Rules::new("/home/u");
+        assert!(r.keeps_file("notes.txt"));
+        assert!(!r.keeps_file(".env"));
+        assert!(!r.keeps_file(".DS_Store"));
+        let on = Rules::new("/home/u").with_hidden_files(true);
+        assert!(on.keeps_file(".env"));
+        assert!(!on.keeps_file(".DS_Store"));
+        assert!(!on.keeps_file("Icon\r"));
+        assert_ne!(r.hash(), on.hash(), "switching must rebuild the index");
+    }
+
+    #[test]
+    fn filtering_files_renumbers_parents() {
+        let e = |parent: u32, name: &str, kind: EntryKind| WalkEntry {
+            parent,
+            name: name.into(),
+            kind,
+            mtime: 0,
+        };
+        let walk = vec![
+            e(NO_PARENT, "/home/u", EntryKind::Dir), // 0
+            e(0, ".env", EntryKind::File),           // 1 dropped
+            e(0, ".DS_Store", EntryKind::File),      // 2 dropped
+            e(0, "src", EntryKind::Dir),             // 3 → 1
+            e(3, "main.rs", EntryKind::File),        // 4 → 2
+            e(3, ".hidden", EntryKind::Symlink),     // 5 dropped
+            e(3, "lib", EntryKind::Dir),             // 6 → 3
+            e(6, "a.rs", EntryKind::File),           // 7 → 4
+        ];
+        let out = filter_files(walk, &Rules::new("/home/u"));
+        let names: Vec<(&str, u32)> = out.iter().map(|e| (e.name.as_str(), e.parent)).collect();
+        assert_eq!(
+            names,
+            [
+                ("/home/u", NO_PARENT),
+                ("src", 0),
+                ("main.rs", 1),
+                ("lib", 1),
+                ("a.rs", 3)
+            ]
+        );
     }
 }

@@ -44,8 +44,8 @@
       <path d="M4 17L12 4L20 9L13 12L17 20L10 15L4 17Z"/>
     </g>
     <text x="0" y="178" font-size="76" font-weight="700" fill="#F3F0F2" letter-spacing="-2">Kestrel</text>
-    <text x="2" y="226" font-size="25" fill="#C5C6CD">Four menu-bar apps in one tiny native process.</text>
-    <text x="2" y="260" font-size="18" fill="#8E9099">Keep awake · Screenshots &amp; OCR · Hold-fn dictation · Clipboard history</text>
+    <text x="2" y="226" font-size="25" fill="#C5C6CD">Five tools in one tiny native menu-bar app.</text>
+    <text x="2" y="260" font-size="18" fill="#8E9099">⌘Space launcher · Keep awake · Screenshots &amp; OCR · Dictation · Clipboard</text>
 
     <g font-size="15" font-weight="600" fill="#DBE1FF">
       <rect x="0" y="292" width="118" height="34" rx="17" fill="#2563EB" fill-opacity="0.18" stroke="#2563EB" stroke-opacity="0.45"/>
@@ -78,7 +78,7 @@
     <rect x="18" y="62" width="416" height="38" rx="10" fill="#0E0F12" stroke="#2C2E33"/>
     <circle cx="38" cy="80" r="6" fill="none" stroke="#8E9099" stroke-width="1.6"/>
     <line x1="42.5" y1="84.5" x2="47" y2="89" stroke="#8E9099" stroke-width="1.6" stroke-linecap="round"/>
-    <text x="56" y="86" font-size="14" fill="#6F717A">Search clips, voice, shots, or run a command…</text>
+    <text x="56" y="86" font-size="14" fill="#6F717A">Search apps, files, clips, or run a command…</text>
     <rect x="392" y="70" width="32" height="22" rx="6" fill="#1D1F24" stroke="#33353B"/>
     <text x="408" y="86" font-size="12" fill="#A9ABB3" text-anchor="middle">⌘K</text>
 

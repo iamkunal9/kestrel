@@ -86,6 +86,8 @@ pub struct LauncherSettings {
     /// The user answered the in-launcher "search your Desktop, Documents and Downloads?"
     /// hint ("Not now"); it is not shown again.
     pub folder_hint_dismissed: bool,
+    /// Also index hidden files (`.zshrc`, `.env`, …). Off by default.
+    pub include_hidden: bool,
 }
 
 /// The folders the in-launcher hint offers: where most people look for files.
@@ -152,6 +154,7 @@ impl LauncherSettings {
             roots,
             exclusions,
             included,
+            include_hidden: self.include_hidden,
         }
     }
 }
@@ -173,6 +176,9 @@ pub struct IndexConfig {
     pub exclusions: Vec<String>,
     /// Extra roots inside `~/Library` (their events must not be dropped).
     pub included: Vec<PathBuf>,
+    /// Index files whose names start with `.`.
+    #[serde(default)]
+    pub include_hidden: bool,
 }
 
 /// Folders whose changes mean the installed-apps list should be reloaded.
@@ -199,6 +205,7 @@ impl IndexConfig {
         Rules::new(&self.home)
             .with_exclusions(&self.exclusions)
             .with_included(self.included.iter().cloned())
+            .with_hidden_files(self.include_hidden)
     }
 
     /// Paths for the one FSEvents stream (index roots plus the app folders) and the

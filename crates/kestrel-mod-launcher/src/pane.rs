@@ -292,6 +292,37 @@ pub fn pane(window: &mut Window, cx: &mut App) -> AnyElement {
              turn them on. Turning one on rebuilds the index; macOS then asks once.",
         ))
         .child(folders)
+        .child(
+            list_group(&t).child(
+                div()
+                    .id("launcher-hidden-files")
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| {
+                        set_launcher_settings(cx, |s| s.include_hidden = !s.include_hidden)
+                    })
+                    .child(
+                        list_row(&t, true)
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .t_body_md()
+                                            .text_color(c.on_surface)
+                                            .child("Include hidden files"),
+                                    )
+                                    .child(muted(
+                                        &t,
+                                        "Names starting with a dot (.zshrc, .env). Only names \
+                                         are indexed, never contents. .DS_Store is always \
+                                         skipped.",
+                                    )),
+                            )
+                            .child(checkbox(&t, prefs.include_hidden, true)),
+                    ),
+            ),
+        )
         .child(section_title(&t, "Exclusions"))
         .child(muted(
             &t,
