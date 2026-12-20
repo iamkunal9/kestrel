@@ -2512,6 +2512,7 @@ dependencies = [
  "kestrel-mod-awake",
  "kestrel-mod-capture",
  "kestrel-mod-clipboard",
+ "kestrel-mod-launcher",
  "kestrel-mod-voice",
  "kestrel-module-api",
  "kestrel-platform",
@@ -2579,7 +2580,13 @@ dependencies = [
 name = "kestrel-mod-launcher"
 version = "0.1.1"
 dependencies = [
+ "async-channel",
+ "gpui",
+ "image",
+ "kestrel-core",
+ "kestrel-module-api",
  "kestrel-platform",
+ "kestrel-ui",
  "log",
  "memchr",
  "memmap2",

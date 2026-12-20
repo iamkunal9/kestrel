@@ -131,6 +131,11 @@ pub trait Module: 'static {
 
     /// The module's card in the popover's 2×2 deck. Rendered only while the popover is open.
     fn card(&self, window: &mut Window, cx: &mut App) -> AnyElement;
+    /// Whether the module has a popover card at all (a module with its own window, like
+    /// the launcher, may not). `card` is not called when this is false.
+    fn has_card(&self) -> bool {
+        true
+    }
     /// The module's pane in the settings window. Rendered only while settings are open.
     fn settings_pane(&self, window: &mut Window, cx: &mut App) -> AnyElement;
 

@@ -62,6 +62,10 @@ icons!(
     "redact",
     "scan-text",
     "square",
+    // ---- launcher (ADR-0073)
+    "app-window",
+    "folder",
+    "package",
 );
 
 /// Raw SVG bytes of the app logo, used for the menu-bar template image.

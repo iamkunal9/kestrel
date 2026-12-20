@@ -17,6 +17,7 @@
 - **Screenshots** — area or full screen, annotate, pin, copy text or QR codes (Apple Vision, on-device). Can blur API keys and emails before you share.
 - **Dictation** — hold <kbd>fn</kbd>, speak, let go: the text is pasted where you type. Apple's on-device engine, offline Parakeet / Cohere models, or your own OpenAI-compatible key.
 - **Clipboard history** — text, links, images and files, searchable, pinnable, encrypted on disk. Password-manager copies are never written to disk.
+- **Launcher** — <kbd>⌘ Space</kbd> finds apps, files, folders and Kestrel commands as you type, from its own index (works with Spotlight indexing off). Desktop, Documents and other protected folders are searched only once you turn them on.
 
 Everything sits behind one popover (<kbd>⌥ Space</kbd>) with a search across all of it.
 
@@ -33,6 +34,7 @@ Needs macOS 14 or later on Apple silicon.
 | | |
 |---|---|
 | <kbd>⌥ Space</kbd> | Open Kestrel |
+| <kbd>⌘ Space</kbd> | Launcher (turn off Spotlight's shortcut first) |
 | <kbd>⌘ ⇧ V</kbd> | Clipboard quick paste |
 | <kbd>⇧ ⌘ 2</kbd> / <kbd>⇧ ⌘ 1</kbd> | Capture area / full screen |
 | <kbd>⌃ ⌥ ⌘ O</kbd> | Copy text or QR from the screen |

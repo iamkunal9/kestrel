@@ -79,6 +79,11 @@ pub fn sync(cx: &mut App) {
         .filter_map(|r: &Registered| r.chord.as_ref().map(|c| (r.hotkey.id, c.label())))
         .collect();
     cx.set_global(kestrel_module_api::shell::HotkeyLabels(labels));
+    let errors = list
+        .iter()
+        .filter_map(|r: &Registered| r.error.clone().map(|e| (r.hotkey.id, e)))
+        .collect();
+    cx.set_global(kestrel_module_api::shell::HotkeyErrors(errors));
     cx.set_global(AppHotkeys { list });
 }
 

@@ -11,19 +11,21 @@ name = "kestrel"
 path = "src/main.rs"
 
 [features]
-default   = ["awake", "clipboard", "capture", "voice", "dev-shaders", "dev-hooks"]
+default   = ["awake", "clipboard", "capture", "voice", "launcher", "dev-shaders", "dev-hooks"]
 awake     = ["dep:kestrel-mod-awake"]
 clipboard = ["dep:kestrel-mod-clipboard"]
 capture   = ["dep:kestrel-mod-capture"]
 # Includes the local tstt engine (+~0.3 MB; ADR-0068).
 voice     = ["dep:kestrel-mod-voice", "kestrel-mod-voice/local"]
+# ⌘Space launcher; its index is built by a `--launcher-index` helper (ADR-0073).
+launcher  = ["dep:kestrel-mod-launcher"]
 # Compile Metal shaders at runtime: needed on machines with only Command Line
 # Tools (no Xcode `metal` tool). Release/CI builds disable it (ADR-0009).
 dev-shaders = ["gpui_platform/runtime_shaders"]
 # Environment-variable QA hooks (KESTREL_OPEN, KESTREL_SCROLL_BENCH, KESTREL_RENDER_TIMING,
 # KESTREL_CAPTURE_*) in release builds. Always on in debug builds; dropped, like
 # dev-shaders, by bundle/CI builds that pass an explicit feature list (ADR-0061).
-dev-hooks = ["kestrel-ui/dev-hooks", "kestrel-mod-capture?/dev-hooks", "kestrel-mod-voice?/dev-hooks"]
+dev-hooks = ["kestrel-ui/dev-hooks", "kestrel-mod-capture?/dev-hooks", "kestrel-mod-voice?/dev-hooks", "kestrel-mod-launcher?/dev-hooks"]
 
 [dependencies]
 gpui.workspace = true
@@ -39,6 +41,7 @@ kestrel-mod-awake     = { workspace = true, optional = true }
 kestrel-mod-clipboard = { workspace = true, optional = true }
 kestrel-mod-capture   = { workspace = true, optional = true }
 kestrel-mod-voice     = { workspace = true, optional = true }
+kestrel-mod-launcher  = { workspace = true, optional = true }
 
 [lints]
 workspace = true

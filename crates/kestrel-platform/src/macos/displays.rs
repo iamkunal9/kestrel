@@ -48,3 +48,40 @@ pub fn displays() -> Vec<DisplayGeometry> {
         .map(|s| geometry(&s))
         .collect()
 }
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct CGPoint {
+    x: f64,
+    y: f64,
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGEventCreate(source: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    fn CGEventGetLocation(event: *mut std::ffi::c_void) -> CGPoint;
+    fn CGGetDisplaysWithPoint(p: CGPoint, max: u32, displays: *mut u32, count: *mut u32) -> i32;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(cf: *const std::ffi::c_void);
+}
+
+/// The display under the mouse pointer. `CGEventCreate(NULL)` carries the current
+/// pointer position in global display coordinates; no permission is involved.
+pub fn active_display() -> Option<u32> {
+    // SAFETY: CGEventCreate returns a +1 CGEventRef or NULL; it is released after reading
+    // its location. CGGetDisplaysWithPoint writes at most one id into `id`.
+    unsafe {
+        let event = CGEventCreate(std::ptr::null_mut());
+        if event.is_null() {
+            return None;
+        }
+        let at = CGEventGetLocation(event);
+        CFRelease(event.cast_const());
+        let (mut id, mut count) = (0u32, 0u32);
+        let err = CGGetDisplaysWithPoint(at, 1, &mut id, &mut count);
+        (err == 0 && count == 1).then_some(id)
+    }
+}

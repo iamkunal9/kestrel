@@ -125,6 +125,63 @@ fn too_big() -> io::Error {
 /// file at `path`, atomically. Entries not reachable from a root (bad parent index,
 /// cycles) are dropped. Returns the number of entries written.
 pub fn write(path: &Path, entries: &[WalkEntry], meta: &IndexMeta) -> io::Result<u32> {
+    let enc = encode(entries, meta)?;
+    let tmp = tmp_path(path);
+    let result = (|| -> io::Result<()> {
+        let file = File::create(&tmp)?;
+        let mut w = io::BufWriter::with_capacity(1 << 16, file);
+        enc.emit(&mut w)?;
+        let file = w.into_inner().map_err(|e| e.into_error())?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    std::fs::rename(&tmp, path)?;
+    if let Some(dir) = path.parent()
+        && let Ok(d) = File::open(dir)
+    {
+        // Persist the rename; failure only risks losing the new file on power loss.
+        let _ = d.sync_all();
+    }
+    Ok(enc.count as u32)
+}
+
+/// Every section of an index file, ready to be written out.
+struct Encoded {
+    count: usize,
+    header: [u8; HEADER_LEN],
+    names: Vec<u8>,
+    name_off: Vec<u32>,
+    parent: Vec<u32>,
+    mtimes: Vec<u32>,
+    flags: Vec<u16>,
+    case_ids: Vec<u32>,
+    case_off: Vec<u32>,
+    case_blob: Vec<u8>,
+}
+
+impl Encoded {
+    fn emit(&self, w: &mut impl Write) -> io::Result<()> {
+        w.write_all(&self.header)?;
+        w.write_all(&self.names)?;
+        pad4(w, self.names.len())?;
+        write_u32s(w, &self.name_off)?;
+        write_u32s(w, &self.parent)?;
+        write_u32s(w, &self.mtimes)?;
+        for f in &self.flags {
+            w.write_all(&f.to_le_bytes())?;
+        }
+        pad4(w, self.flags.len() * 2)?;
+        write_u32s(w, &self.case_ids)?;
+        write_u32s(w, &self.case_off)?;
+        w.write_all(&self.case_blob)
+    }
+}
+
+fn encode(entries: &[WalkEntry], meta: &IndexMeta) -> io::Result<Encoded> {
     if entries.len() >= NO_PARENT as usize {
         return Err(too_big());
     }
@@ -186,41 +243,19 @@ pub fn write(path: &Path, entries: &[WalkEntry], meta: &IndexMeta) -> io::Result
     header[48..52].copy_from_slice(&(case_blob.len() as u32).to_le_bytes());
     header[52..54].copy_from_slice(&(uuid.len() as u16).to_le_bytes());
     header[56..56 + uuid.len()].copy_from_slice(uuid.as_bytes());
-
-    let tmp = tmp_path(path);
-    let result = (|| -> io::Result<()> {
-        let file = File::create(&tmp)?;
-        let mut w = io::BufWriter::with_capacity(1 << 16, file);
-        w.write_all(&header)?;
-        w.write_all(&names)?;
-        pad4(&mut w, names.len())?;
-        write_u32s(&mut w, &name_off)?;
-        write_u32s(&mut w, &new_parent)?;
-        let mtimes: Vec<u32> = order.iter().map(|&o| entries[o as usize].mtime).collect();
-        write_u32s(&mut w, &mtimes)?;
-        for f in &flags {
-            w.write_all(&f.to_le_bytes())?;
-        }
-        pad4(&mut w, flags.len() * 2)?;
-        write_u32s(&mut w, &case_ids)?;
-        write_u32s(&mut w, &case_off)?;
-        w.write_all(&case_blob)?;
-        let file = w.into_inner().map_err(|e| e.into_error())?;
-        file.sync_all()?;
-        Ok(())
-    })();
-    if let Err(e) = result {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    std::fs::rename(&tmp, path)?;
-    if let Some(dir) = path.parent()
-        && let Ok(d) = File::open(dir)
-    {
-        // Persist the rename; failure only risks losing the new file on power loss.
-        let _ = d.sync_all();
-    }
-    Ok(count as u32)
+    let mtimes: Vec<u32> = order.iter().map(|&o| entries[o as usize].mtime).collect();
+    Ok(Encoded {
+        count,
+        header,
+        names,
+        name_off,
+        parent: new_parent,
+        mtimes,
+        flags,
+        case_ids,
+        case_off,
+        case_blob,
+    })
 }
 
 /// Breadth-first order of a crawl: `order[new] = old index`, `parent[new]` = new index
@@ -300,7 +335,6 @@ fn write_u32s(w: &mut impl Write, v: &[u32]) -> io::Result<()> {
 
 enum Backing {
     Map(Mmap),
-    #[cfg_attr(not(test), allow(dead_code))]
     Heap(Vec<u8>),
 }
 
@@ -498,6 +532,38 @@ impl Index {
             l,
             meta,
         })
+    }
+
+    /// An index with no entries, held in memory: what the engine searches (apps and
+    /// frecent items only) while the first index is being built.
+    pub fn empty() -> Self {
+        let mut bytes = Vec::new();
+        // Encoding no entries cannot fail.
+        if let Ok(enc) = encode(&[], &IndexMeta::default()) {
+            let _ = enc.emit(&mut bytes);
+        }
+        let (l, meta) = parse(&bytes).expect("the empty index is valid");
+        Self {
+            data: Backing::Heap(bytes),
+            l,
+            meta,
+        }
+    }
+
+    /// True for [`Index::empty`] (no file behind it).
+    pub fn is_placeholder(&self) -> bool {
+        matches!(self.data, Backing::Heap(_)) && self.l.count == 0
+    }
+
+    /// Let the kernel drop the mapped pages now (they are re-read from the file on the
+    /// next access). Called when the launcher has been closed for a while.
+    pub fn release_pages(&self) {
+        if let Backing::Map(m) = &self.data {
+            // SAFETY: the mapping is a read-only, file-backed shared mapping that we never
+            // write, so discarding its pages loses nothing: the next read faults them back
+            // in from the file, unchanged.
+            let _ = unsafe { m.unchecked_advise(memmap2::UncheckedAdvice::DontNeed) };
+        }
     }
 
     /// Validate an in-memory copy (tests).
@@ -764,6 +830,15 @@ pub(crate) mod tests {
 
     fn find(idx: &Index, path: &str) -> Option<u32> {
         (0..idx.len()).find(|&i| idx.full_path(i) == Path::new(path))
+    }
+
+    #[test]
+    fn empty_placeholder_is_valid() {
+        let idx = Index::empty();
+        assert!(idx.is_empty());
+        assert!(idx.is_placeholder());
+        assert_eq!(idx.root_count(), 0);
+        idx.release_pages();
     }
 
     #[test]

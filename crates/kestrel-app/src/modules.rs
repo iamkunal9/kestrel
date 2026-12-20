@@ -13,5 +13,7 @@ pub fn register_all(registry: &mut ModuleRegistry) {
     registry.register(kestrel_mod_awake::AwakeModule);
     #[cfg(feature = "clipboard")]
     registry.register(kestrel_mod_clipboard::ClipboardModule);
+    #[cfg(feature = "launcher")]
+    registry.register(kestrel_mod_launcher::LauncherModule);
     let _ = registry;
 }

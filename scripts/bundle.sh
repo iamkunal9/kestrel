@@ -41,7 +41,7 @@ BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
 # Xcode's `metal` precompiles shaders; Command Line Tools need runtime compilation (ADR-0009).
 FEATURES=()
 if xcrun -f metal >/dev/null 2>&1; then
-  FEATURES=(--no-default-features --features "awake,clipboard,capture,voice")
+  FEATURES=(--no-default-features --features "awake,clipboard,capture,voice,launcher")
 else
   warn "no Xcode 'metal' tool: keeping dev-shaders (shaders compile at first launch)"
 fi

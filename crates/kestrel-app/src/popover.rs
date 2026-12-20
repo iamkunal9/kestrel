@@ -403,6 +403,7 @@ impl PopoverBody {
     fn deck(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let cards: Vec<_> = ModuleRegistry::enabled(cx)
             .into_iter()
+            .filter(|m| m.has_card())
             .map(|m| m.card(window, cx))
             .collect();
         let mut rows = Vec::new();

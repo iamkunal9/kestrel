@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-21
+- **Amended by:** [0073](0073-launcher-window-helper-process-protected-folders.md) (rebuilds and compaction run in a helper process; no compaction at quit)
 
 ## Context
 The launcher (long-term goal in AGENTS.md) needs as-you-type file search. The user keeps
