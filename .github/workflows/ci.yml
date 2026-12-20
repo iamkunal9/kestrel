@@ -1,5 +1,5 @@
-# CI on a macOS runner with Xcode (ADR-0022, ADR-0036): lint, test, release bundle
-# with precompiled shaders (no dev-shaders), budget checks, bundle artifact.
+# CI on every push to main and every pull request: format, lint, test (macOS: GPUI and
+# the platform code need it) and the licence gate. Releases: release.yml (ADR-0069).
 name: CI
 
 on:
@@ -7,7 +7,7 @@ on:
     branches: [main]
   pull_request:
 
-# Read-only token: CI only checks out code and uploads an artifact.
+# Read-only token: CI only checks out code.
 permissions:
   contents: read
 
@@ -34,17 +34,12 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0 # CFBundleVersion = commit count
 
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
 
       - uses: Swatinem/rust-cache@v2
-
-      - name: Xcode Metal compiler present
-        run: xcrun -f metal
 
       - name: Format
         run: cargo fmt --all --check
@@ -54,40 +49,3 @@ jobs:
 
       - name: Test
         run: cargo test --workspace
-
-      # bundle.sh sees `metal` and builds with --no-default-features (precompiled shaders).
-      # Without KESTREL_SIGN_IDENTITY the bundle is ad-hoc signed (fine for an artifact).
-      - name: Release bundle
-        run: scripts/bundle.sh --zip
-
-      - name: Binary size budget (≤ 8 MB, docs/PLAN.md)
-        run: |
-          size=$(stat -f %z dist/Kestrel.app/Contents/MacOS/kestrel)
-          echo "release binary: $size bytes"
-          test "$size" -le 8388608
-
-      # Footprint with no window open must stay under 25 MB (ADR-0014). An isolated HOME
-      # seeded as already onboarded (no welcome window) and no Keychain access, as on a
-      # returning user's idle Mac. Runner GUI sessions vary, so the budget is reported but
-      # does not fail the build yet; the app staying alive is required.
-      - name: Idle memory smoke check
-        run: |
-          home=$(mktemp -d)
-          mkdir -p "$home/Library/Application Support/Kestrel"
-          echo '{"onboarded":true}' > "$home/Library/Application Support/Kestrel/settings.json"
-          HOME="$home" KESTREL_NO_KEYCHAIN=1 MallocSpaceEfficient=1 \
-            dist/Kestrel.app/Contents/MacOS/kestrel & pid=$!
-          trap 'kill "$pid" 2>/dev/null; rm -rf "$home"' EXIT
-          sleep 10
-          kill -0 "$pid" || { echo "::error::kestrel exited during the smoke check"; exit 1; }
-          # top prints the footprint with a unit suffix (K, M or G); convert to MB.
-          mem=$(top -l 1 -pid "$pid" -stats mem | tail -1 | tr -d ' +-')
-          mb=$(echo "$mem" | awk '/G$/ {print $0*1024; next} /M$/ {print $0+0; next} /K$/ {print $0/1024; next} {print $0/1048576}')
-          echo "footprint: ${mem} (${mb} MB)"
-          awk -v mb="$mb" 'BEGIN { exit !(mb < 25) }' || echo "::warning::idle footprint ${mb} MB is over the 25 MB budget"
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Kestrel-app
-          path: dist/Kestrel-*.zip
-          if-no-files-found: error

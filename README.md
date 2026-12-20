@@ -21,7 +21,9 @@ Kestrel is a working name and the app is pre-release.
 
 ## Install
 
-There are no signed releases yet; they will follow once Developer ID signing and notarization are set up. For now, build from source:
+Download `Kestrel-<version>.zip` from [Releases](https://github.com/iamkunal9/kestrel/releases), unzip it and move Kestrel.app to Applications. Builds are self-signed (no Apple Developer ID yet), so the first time macOS blocks it: open System Settings › Privacy & Security and click Open Anyway. After that Kestrel updates itself (Settings › General).
+
+Or build from source:
 
 ```sh
 git clone <this repository> kestrel && cd kestrel

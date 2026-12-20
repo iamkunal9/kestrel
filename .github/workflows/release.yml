@@ -1,0 +1,81 @@
+# Release on a version tag (ADR-0069): push `v<version>` matching Cargo.toml's workspace
+# version → build, sign with the "Kestrel Release" identity, write and sign latest.json,
+# and publish a GitHub release. Installed copies pick it up through the updater
+# (ADR-0064), which reads releases/latest/download/latest.json.
+#
+# Secrets live in the `release` environment (deployments limited to v* tags):
+#   KESTREL_RELEASE_P12       base64 of ~/.config/kestrel/release-signing.p12
+#   KESTREL_RELEASE_P12_PASS  contents of ~/.config/kestrel/release-signing.pass
+#   KESTREL_UPDATE_KEY        contents of ~/.config/kestrel/update-signing-key.pem
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # create the release
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # CFBundleVersion = commit count; tag message = release notes
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Tag matches Cargo version
+        run: |
+          version=$(awk -F'"' '/^\[workspace.package\]/{f=1} f && /^version/{print $2; exit}' Cargo.toml)
+          [[ "$GITHUB_REF_NAME" == "v$version" ]] || {
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Signing keys
+        env:
+          P12: ${{ secrets.KESTREL_RELEASE_P12 }}
+          P12_PASS: ${{ secrets.KESTREL_RELEASE_P12_PASS }}
+          UPDATE_KEY: ${{ secrets.KESTREL_UPDATE_KEY }}
+        run: |
+          umask 077
+          keys="$RUNNER_TEMP/keys"; mkdir -p "$keys"
+          printf '%s' "$P12" | base64 --decode > "$keys/release.p12"
+          printf '%s' "$P12_PASS" > "$keys/release.pass"
+          printf '%s\n' "$UPDATE_KEY" > "$keys/update.pem"
+          scripts/ci-keychain.sh "$keys/release.p12" "$keys/release.pass" "$RUNNER_TEMP/release.keychain-db"
+          rm "$keys/release.p12" "$keys/release.pass"
+
+      # bundle.sh sees Xcode's `metal` and builds without dev-shaders.
+      - name: Build, sign and write the update manifest
+        run: |
+          notes=$(git tag -l --format='%(contents:subject)' "$GITHUB_REF_NAME")
+          [[ -n "$notes" && "$notes" != "$(git log -1 --format=%s)" ]] || notes="Kestrel $VERSION"
+          KESTREL_SIGN_IDENTITY="Kestrel Release" \
+          KESTREL_KEYCHAIN="$RUNNER_TEMP/release.keychain-db" \
+          KESTREL_UPDATE_KEY="$RUNNER_TEMP/keys/update.pem" \
+          KESTREL_REPO="$GITHUB_REPOSITORY" \
+          KESTREL_NOTES="$notes" \
+            scripts/release.sh
+          echo "NOTES=$notes" >> "$GITHUB_ENV"
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/release/* \
+            --verify-tag --title "Kestrel $VERSION" --notes "$NOTES
+
+          Download Kestrel-$VERSION.zip, unzip and move Kestrel.app to Applications. It is self-signed: the first time macOS blocks it, open System Settings › Privacy & Security and click Open Anyway. Installed copies update themselves from Settings › General."
+
+      - name: Remove keys
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/release.keychain-db" 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/keys"
