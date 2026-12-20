@@ -1,0 +1,403 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kestrel — Spotlight Launcher (⌘Space)</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="c4831cb7c4ca624d===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'accent-cobalt': '#2563EB',
+        'light-primary': '#091426',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#1E293B',
+        'light-on-primary-container': '#8590A6',
+        'light-secondary': '#5B5E67',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#DFE2ED',
+        'light-on-secondary-container': '#181C23',
+        'light-tertiary': '#00113B',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#002367',
+        'light-on-tertiary-container': '#DBE1FF',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FBF8FA',
+        'light-on-background': '#1B1B1D',
+        'light-surface': '#FBF8FA',
+        'light-surface-dim': '#DCD9DB',
+        'light-surface-bright': '#FBF8FA',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F5F3F4',
+        'light-surface-container': '#F0EDEF',
+        'light-surface-container-high': '#EAE7E9',
+        'light-surface-container-highest': '#E4E2E3',
+        'light-on-surface': '#1B1B1D',
+        'light-surface-variant': '#E1E2E9',
+        'light-on-surface-variant': '#45474C',
+        'light-outline': '#75777D',
+        'light-outline-variant': '#C5C6CD',
+        'light-inverse-surface': '#303032',
+        'light-inverse-on-surface': '#F3F0F2',
+        'light-inverse-primary': '#BCC7DE',
+        'dark-primary': '#C2D0EA',
+        'dark-on-primary': '#1C2536',
+        'dark-primary-container': '#28354D',
+        'dark-on-primary-container': '#D8E2F5',
+        'dark-secondary': '#C5CBD8',
+        'dark-on-secondary': '#232730',
+        'dark-secondary-container': '#323846',
+        'dark-on-secondary-container': '#E8ECF4',
+        'dark-tertiary': '#93C5FD',
+        'dark-on-tertiary': '#0F294D',
+        'dark-tertiary-container': '#1E40AF',
+        'dark-on-tertiary-container': '#EFF6FF',
+        'dark-error': '#FCA5A5',
+        'dark-on-error': '#450A0A',
+        'dark-error-container': '#7F1D1D',
+        'dark-on-error-container': '#FEE2E2',
+        'dark-background': '#1C1F26',
+        'dark-on-background': '#E8ECF4',
+        'dark-surface': '#20232B',
+        'dark-surface-dim': '#181A20',
+        'dark-surface-bright': '#343A48',
+        'dark-surface-container-lowest': '#181A20',
+        'dark-surface-container-low': '#262A34',
+        'dark-surface-container': '#2C313D',
+        'dark-surface-container-high': '#323846',
+        'dark-surface-container-highest': '#3A4152',
+        'dark-on-surface': '#E8ECF4',
+        'dark-surface-variant': '#3E4452',
+        'dark-on-surface-variant': '#A8B1C2',
+        'dark-outline': '#7D8699',
+        'dark-outline-variant': '#3E4452',
+        'dark-inverse-surface': '#E8ECF4',
+        'dark-inverse-on-surface': '#20232B',
+        'dark-inverse-primary': '#3B5998',
+      },
+      borderRadius: {
+        'sm': '4px',
+        'DEFAULT': '6px',
+        'md': '8px',
+        'lg': '12px',
+        'xl': '16px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'section': '32px',
+        'page-margin': '16px',
+      },
+      fontFamily: {
+        'display': ['"DM Sans"', 'sans-serif'],
+        'headline': ['"DM Sans"', 'sans-serif'],
+        'title': ['"DM Sans"', 'sans-serif'],
+        'body': ['"Geist"', 'sans-serif'],
+        'label': ['"DM Sans"', 'sans-serif'],
+        'mono': ['"DM Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '42px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '34px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['22px', { lineHeight: '28px', letterSpacing: '-0.3px', fontWeight: '600' }],
+        'title-lg': ['16px', { lineHeight: '22px', letterSpacing: '-0.15px', fontWeight: '600' }],
+        'title-md': ['14px', { lineHeight: '20px', letterSpacing: '-0.1px', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '19px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '17px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['12px', { lineHeight: '14px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'mono-sm': ['12px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '180ms',
+        'surface-exit': '120ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@500&amp;display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block" rel="stylesheet">
+  <style>
+    .material-symbols-outlined {
+      display: inline-block;
+      width: 1em;
+      height: 1em;
+      line-height: 1 !important;
+      box-sizing: content-box;
+      overflow: hidden;
+      white-space: nowrap;
+      direction: ltr;
+      vertical-align: middle;
+    }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-light-surface-container dark:bg-dark-surface-container-lowest text-light-on-surface dark:text-dark-on-surface font-body antialiased">
+
+  <!-- macOS Dark Desktop -->
+  <div class="min-h-screen w-full flex flex-col bg-light-surface-container dark:bg-dark-surface-container-lowest">
+
+    <!-- macOS Top Menu Bar -->
+    <header class="w-full h-8 px-gutter-lg bg-light-surface-container-lowest dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between select-none">
+      <nav aria-label="macOS system menu" class="flex items-center gap-gutter-lg">
+        <span class="material-symbols-outlined text-[16px] text-light-on-surface dark:text-dark-on-surface" aria-hidden="true">laptop_mac</span>
+        <span data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">Finder</span>
+        <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hidden sm:inline">File</span>
+        <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hidden sm:inline">Edit</span>
+        <span data-design-text-token="body-sm" class="text-body-sm text-light-on-surface-variant dark:text-dark-on-surface-variant hidden sm:inline">View</span>
+      </nav>
+
+      <div class="flex items-center gap-gutter-md">
+        <span class="material-symbols-outlined text-[15px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">wifi</span>
+        <span class="material-symbols-outlined text-[15px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">battery_full</span>
+        <span class="inline-flex items-center gap-gutter-xs px-gutter-sm py-0.5 rounded-sm bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path d="M4 17L12 4L20 9L13 12L17 20L10 15L4 17Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm">Kestrel</span>
+        </span>
+        <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface dark:text-dark-on-surface tabular-nums">Sun Dec 20  12:10 PM</span>
+      </div>
+    </header>
+
+    <!-- Desktop Canvas with Raycast-style Spotlight Launcher (⌘Space) -->
+    <main class="flex-1 w-full p-gutter-xl flex items-center justify-center">
+
+      <section aria-label="Kestrel Spotlight Launcher" class="w-full max-w-xl rounded-xl bg-light-surface dark:bg-dark-surface border border-light-outline-variant dark:border-dark-outline-variant shadow-2xl overflow-hidden flex flex-col">
+        <!-- Hero Search Bar -->
+        <div class="px-gutter-lg py-gutter-md bg-light-surface-container-low dark:bg-dark-surface-container-low border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center gap-gutter-md">
+          <span class="inline-flex items-center justify-center w-7 h-7 rounded-md bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container shrink-0">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M4 17L12 4L20 9L13 12L17 20L10 15L4 17Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"></path>
+            </svg>
+          </span>
+
+          <div class="flex-1 flex items-center gap-gutter-sm">
+            <span class="material-symbols-outlined text-[18px] text-light-on-surface-variant dark:text-dark-on-surface-variant" aria-hidden="true">search</span>
+            <input id="launcher-search" type="text" placeholder="Search apps, files, folders, or Kestrel commands…" aria-label="Search apps, files, folders, and commands" class="w-full bg-transparent border-0 p-0 focus:ring-0 font-body text-body-md text-light-on-surface dark:text-dark-on-surface placeholder:text-light-on-surface-variant dark:placeholder:text-dark-on-surface-variant">
+          </div>
+
+          <div class="flex items-center gap-gutter-xs shrink-0">
+            <span data-design-text-token="mono-sm" class="px-gutter-sm py-0.5 rounded-sm bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">⌘Space</span>
+            <span data-design-text-token="mono-sm" class="px-gutter-sm py-0.5 rounded-sm bg-light-surface-container dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Esc</span>
+          </div>
+        </div>
+
+        <!-- Scope Filter Pills -->
+        <div class="px-gutter-lg py-gutter-sm border-b border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-gutter-md">
+          <div role="tablist" aria-label="Search scope" class="flex items-center gap-gutter-xs">
+            <button type="button" data-scope="all" class="scope-btn px-gutter-md py-1 rounded-full bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container font-label text-label-sm">
+              <span data-design-text-token="label-sm">All</span>
+            </button>
+            <button type="button" data-scope="apps" class="scope-btn px-gutter-md py-1 rounded-full bg-light-surface-container-low dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-sm">
+              <span data-design-text-token="label-sm">Apps</span>
+            </button>
+            <button type="button" data-scope="files" class="scope-btn px-gutter-md py-1 rounded-full bg-light-surface-container-low dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-sm">
+              <span data-design-text-token="label-sm">Files &amp; Folders</span>
+            </button>
+            <button type="button" data-scope="kestrel" class="scope-btn px-gutter-md py-1 rounded-full bg-light-surface-container-low dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-on-surface font-label text-label-sm">
+              <span data-design-text-token="label-sm">Kestrel</span>
+            </button>
+          </div>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Instant Index</span>
+        </div>
+
+        <!-- Grouped Results List -->
+        <div id="launcher-results" role="listbox" aria-label="Search results" class="p-gutter-sm flex flex-col gap-gutter-xs">
+
+          <!-- Group: Applications -->
+          <div data-group="apps" class="result-group px-gutter-md pt-gutter-xs pb-0.5">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Applications</span>
+          </div>
+
+          <button type="button" data-scope="apps" class="launcher-row w-full text-left rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container border border-light-primary dark:border-dark-tertiary px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span class="inline-flex items-center justify-center w-8 h-8 rounded-md bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container shrink-0">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">code</span>
+              </span>
+              <div class="min-w-0">
+                <div data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">Cursor</div>
+                <div data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">/Applications/Cursor.app · Running</div>
+              </div>
+            </div>
+            <span data-design-text-token="mono-sm" class="row-badge px-gutter-sm py-0.5 rounded-sm bg-light-primary dark:bg-dark-tertiary-container text-light-on-primary dark:text-dark-on-tertiary-container font-mono text-mono-sm shrink-0">Switch ↵</span>
+          </button>
+
+          <button type="button" data-scope="apps" class="launcher-row w-full text-left rounded-lg hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low border border-transparent px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span class="inline-flex items-center justify-center w-8 h-8 rounded-md bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface dark:text-dark-on-surface shrink-0">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">terminal</span>
+              </span>
+              <div class="min-w-0">
+                <div data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">iTerm2</div>
+                <div data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">/Applications/iTerm.app</div>
+              </div>
+            </div>
+            <span data-design-text-token="mono-sm" class="row-badge font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">Application</span>
+          </button>
+
+          <!-- Group: Files & Folders -->
+          <div data-group="files" class="result-group px-gutter-md pt-gutter-sm pb-0.5">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Files &amp; Folders</span>
+          </div>
+
+          <button type="button" data-scope="files" class="launcher-row w-full text-left rounded-lg hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low border border-transparent px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span class="inline-flex items-center justify-center w-8 h-8 rounded-md bg-light-surface-container dark:bg-dark-surface-container text-light-primary dark:text-dark-tertiary shrink-0">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">folder</span>
+              </span>
+              <div class="min-w-0">
+                <div data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">kestrel-rs</div>
+                <div data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">~/Developer/kestrel-rs · Folder</div>
+              </div>
+            </div>
+            <span data-design-text-token="mono-sm" class="row-badge font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">⌘↵ Reveal</span>
+          </button>
+
+          <button type="button" data-scope="files" class="launcher-row w-full text-left rounded-lg hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low border border-transparent px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span class="inline-flex items-center justify-center w-8 h-8 rounded-md bg-light-surface-container dark:bg-dark-surface-container text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">description</span>
+              </span>
+              <div class="min-w-0">
+                <div data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">Cargo.toml</div>
+                <div data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">~/Developer/kestrel-rs/Cargo.toml · 2.1 KB</div>
+              </div>
+            </div>
+            <span data-design-text-token="mono-sm" class="row-badge font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">File</span>
+          </button>
+
+          <!-- Group: Kestrel Quick Actions -->
+          <div data-group="kestrel" class="result-group px-gutter-md pt-gutter-sm pb-0.5">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Kestrel Commands</span>
+          </div>
+
+          <button type="button" data-scope="kestrel" class="launcher-row w-full text-left rounded-lg hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low border border-transparent px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span class="inline-flex items-center justify-center w-8 h-8 rounded-md bg-light-surface-container dark:bg-dark-surface-container text-light-primary dark:text-dark-tertiary shrink-0">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">bolt</span>
+              </span>
+              <div class="min-w-0">
+                <div data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">Keep Awake — 1 Hour</div>
+                <div data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">Prevent display &amp; system sleep</div>
+              </div>
+            </div>
+            <span data-design-text-token="mono-sm" class="row-badge font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">⌘⇧A</span>
+          </button>
+
+          <button type="button" data-scope="kestrel" class="launcher-row w-full text-left rounded-lg hover:bg-light-surface-container-low dark:hover:bg-dark-surface-container-low border border-transparent px-gutter-md py-gutter-sm flex items-center justify-between gap-gutter-md">
+            <div class="flex items-center gap-gutter-md min-w-0">
+              <span class="inline-flex items-center justify-center w-8 h-8 rounded-md bg-light-surface-container dark:bg-dark-surface-container text-light-primary dark:text-dark-tertiary shrink-0">
+                <span class="material-symbols-outlined text-[18px]" aria-hidden="true">screenshot_region</span>
+              </span>
+              <div class="min-w-0">
+                <div data-design-text-token="label-lg" class="font-label text-label-lg text-light-on-surface dark:text-dark-on-surface">Capture Area &amp; OCR</div>
+                <div data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">Screenshot, annotate, or extract text</div>
+              </div>
+            </div>
+            <span data-design-text-token="mono-sm" class="row-badge font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant shrink-0">⇧⌘2</span>
+          </button>
+
+        </div>
+
+        <!-- Minimal 1-Line Footer -->
+        <footer class="px-gutter-lg py-gutter-sm bg-light-surface-container-low dark:bg-dark-surface-container-low border-t border-light-outline-variant dark:border-dark-outline-variant flex items-center justify-between gap-gutter-md">
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">↵ Open · ⌘↵ Reveal · ⌘K Actions</span>
+          <span data-design-text-token="mono-sm" class="font-mono text-mono-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">0.2% CPU · 11 MB RAM</span>
+        </footer>
+      </section>
+
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const rows = Array.from(document.querySelectorAll('.launcher-row'));
+      const groups = Array.from(document.querySelectorAll('.result-group'));
+      const scopes = Array.from(document.querySelectorAll('.scope-btn'));
+      const searchInput = document.getElementById('launcher-search');
+      let activeScope = 'all';
+
+      function selectRow(row) {
+        rows.forEach((r) => {
+          r.classList.remove('bg-light-surface-container-low', 'dark:bg-dark-surface-container', 'border-light-primary', 'dark:border-dark-tertiary');
+          r.classList.add('border-transparent');
+          const badge = r.querySelector('.row-badge');
+          if (badge) {
+            badge.classList.remove('px-gutter-sm', 'py-0.5', 'rounded-sm', 'bg-light-primary', 'dark:bg-dark-tertiary-container', 'text-light-on-primary', 'dark:text-dark-on-tertiary-container');
+            badge.classList.add('text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+          }
+        });
+        row.classList.add('bg-light-surface-container-low', 'dark:bg-dark-surface-container', 'border-light-primary', 'dark:border-dark-tertiary');
+        row.classList.remove('border-transparent');
+        const badge = row.querySelector('.row-badge');
+        if (badge) {
+          badge.classList.add('px-gutter-sm', 'py-0.5', 'rounded-sm', 'bg-light-primary', 'dark:bg-dark-tertiary-container', 'text-light-on-primary', 'dark:text-dark-on-tertiary-container');
+          badge.classList.remove('text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+        }
+      }
+
+      function applyFilters() {
+        const q = searchInput.value.trim().toLowerCase();
+        const visibleScopes = new Set();
+
+        rows.forEach((row) => {
+          const scope = row.dataset.scope;
+          const text = row.textContent.toLowerCase();
+          const show = (activeScope === 'all' || scope === activeScope) && (!q || text.includes(q));
+          row.hidden = !show;
+          if (show) visibleScopes.add(scope);
+        });
+
+        groups.forEach((g) => {
+          g.hidden = !visibleScopes.has(g.dataset.group);
+        });
+      }
+
+      rows.forEach((row) => {
+        row.addEventListener('click', () => selectRow(row));
+      });
+
+      scopes.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeScope = btn.dataset.scope;
+          scopes.forEach((b) => {
+            b.classList.remove('bg-light-primary', 'dark:bg-dark-tertiary-container', 'text-light-on-primary', 'dark:text-dark-on-tertiary-container');
+            b.classList.add('bg-light-surface-container-low', 'dark:bg-dark-surface-container', 'text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+          });
+          btn.classList.add('bg-light-primary', 'dark:bg-dark-tertiary-container', 'text-light-on-primary', 'dark:text-dark-on-tertiary-container');
+          btn.classList.remove('bg-light-surface-container-low', 'dark:bg-dark-surface-container', 'text-light-on-surface-variant', 'dark:text-dark-on-surface-variant');
+          applyFilters();
+        });
+      });
+
+      searchInput.addEventListener('input', applyFilters);
+    })();
+  </script>
+
+
+</body></html>
