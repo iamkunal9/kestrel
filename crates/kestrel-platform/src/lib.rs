@@ -70,7 +70,13 @@ pub mod flavor {
         #[test]
         fn only_release_is_official() {
             assert!(super::is_release(Some("release")));
-            for v in [None, Some(""), Some("dev"), Some("Release"), Some("releases")] {
+            for v in [
+                None,
+                Some(""),
+                Some("dev"),
+                Some("Release"),
+                Some("releases"),
+            ] {
                 assert!(!super::is_release(v), "{v:?}");
             }
         }
