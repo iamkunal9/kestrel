@@ -34,6 +34,10 @@ cc = "1"
 # ADR-0018 / ADR-0024: clipboard history encryption (RustCrypto, pure Rust).
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 
+# ADR-0072: launcher file index (substring scan, read-only mapping of the index file).
+memchr  = "2"
+memmap2 = "0.9"
+
 kestrel-core       = { path = "crates/kestrel-core" }
 kestrel-ui         = { path = "crates/kestrel-ui" }
 kestrel-platform   = { path = "crates/kestrel-platform" }
@@ -42,6 +46,7 @@ kestrel-mod-awake     = { path = "crates/kestrel-mod-awake" }
 kestrel-mod-clipboard = { path = "crates/kestrel-mod-clipboard" }
 kestrel-mod-capture   = { path = "crates/kestrel-mod-capture" }
 kestrel-mod-voice     = { path = "crates/kestrel-mod-voice" }
+kestrel-mod-launcher  = { path = "crates/kestrel-mod-launcher" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

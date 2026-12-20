@@ -71,6 +71,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0069](0069-release-workflow-on-tags.md) | Releases built and signed by a tag-triggered GitHub workflow; push CI is lint/test/licences only | Accepted | 2026-12-20 |
 | [0070](0070-no-redirects-for-secrets-and-pid-start-leases.md) | Security hardening: no redirects for cloud dictation; closed-lid lease names one process (pid + start time) | Accepted | 2026-12-21 |
 | [0071](0071-dev-and-official-build-flavours.md) | "Kestrel Dev" build flavour (own bundle id, data, Keychain items, icon; no auto-update) runs next to the installed app | Accepted | 2026-12-21 |
+| [0072](0072-launcher-file-index.md) | Launcher file search: own pruned index (mmap'd flat file, overlay, FSEvents), no Spotlight; memchr + memmap2 | Accepted | 2026-12-21 |
 
 ## Known decisions without an ADR yet
 - Settled on 2026-12-19 with the user's "use the recommended defaults": cloud voice provider (ADR-0032), clipboard persistence default (ADR-0024), Globe-key onboarding (ADR-0033), product name (ADR-0007).

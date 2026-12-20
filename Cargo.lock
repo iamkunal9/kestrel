@@ -2576,6 +2576,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kestrel-mod-launcher"
+version = "0.1.1"
+dependencies = [
+ "kestrel-platform",
+ "log",
+ "memchr",
+ "memmap2",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kestrel-mod-voice"
 version = "0.1.1"
 dependencies = [
