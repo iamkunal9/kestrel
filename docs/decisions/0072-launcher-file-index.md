@@ -7,7 +7,7 @@
 The launcher (long-term goal in AGENTS.md) needs as-you-type file search. The user keeps
 Spotlight indexing disabled (`mdutil -s /` → "Indexing disabled"), so Spotlight queries,
 and launchers that depend on them, find nothing. Research on this Mac (M2, 8 GB,
-`/tmp/kestrel-index-research.md`, to be copied to `docs/research/`):
+[`docs/research/07-launcher-file-index.md`](../research/07-launcher-file-index.md)):
 
 - Home folder: 2.86 M entries, 80% of them in dot-folders, `node_modules`, build output,
   `~/Library` and `.git`. Pruned at crawl time: 575 k entries, built in 2.7 s on 4
@@ -84,5 +84,5 @@ replay history instead of recrawling.
 - Spotlight becomes available and the user wants content search.
 
 ## Sources
-- `/tmp/kestrel-index-research.md` (measurements above).
+- [`docs/research/07-launcher-file-index.md`](../research/07-launcher-file-index.md) (measurements above).
 - ADR-0003, ADR-0004, ADR-0005, ADR-0014.
