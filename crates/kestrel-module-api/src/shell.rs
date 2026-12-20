@@ -2,7 +2,7 @@
 //! paste into the previously focused app, open settings, close the popover, flush
 //! module data on quit, and the native view of a GPUI window for platform overlay tweaks.
 
-use gpui::{App, Global, Task, Window};
+use gpui::{AnyView, App, Global, Task, Window};
 use kestrel_platform::{AppInfo, input};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::rc::Rc;
@@ -10,6 +10,8 @@ use std::time::Duration;
 
 type OpenSettingsFn = Rc<dyn Fn(Option<&'static str>, &mut App)>;
 type AppFn = Rc<dyn Fn(&mut App)>;
+type CommandsFn = Rc<dyn Fn(&App) -> Vec<crate::Command>>;
+type TelemetryFn = Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyView>>;
 
 /// Installed by `kestrel-app` at startup.
 #[derive(Clone)]
@@ -17,8 +19,35 @@ pub struct ShellHooks {
     pub open_settings: OpenSettingsFn,
     pub close_popover: AppFn,
     pub toggle_popover: AppFn,
+    /// Every runnable command (enabled modules' plus the shell's), as unified search
+    /// lists them.
+    pub commands: CommandsFn,
+    /// The live "CPU · RAM" readout for a window's footer (`None` when the user turned
+    /// telemetry off). Ticks only while that window is focused (ADR-0048).
+    pub telemetry: TelemetryFn,
+    /// Register global shortcuts again (e.g. after the user freed one in System Settings).
+    pub sync_hotkeys: AppFn,
 }
 impl Global for ShellHooks {}
+
+/// Every command available right now (what the popover's unified search lists).
+pub fn commands(cx: &App) -> Vec<crate::Command> {
+    cx.try_global::<ShellHooks>()
+        .map(|h| (h.commands)(cx))
+        .unwrap_or_default()
+}
+
+/// "0.2% CPU · 11 MB RAM" view for a footer, or `None` (telemetry off, or no shell).
+pub fn telemetry_view(window: &mut Window, cx: &mut App) -> Option<AnyView> {
+    let hook = cx.try_global::<ShellHooks>()?.telemetry.clone();
+    hook(window, cx)
+}
+
+pub fn sync_hotkeys(cx: &mut App) {
+    if let Some(h) = cx.try_global::<ShellHooks>().cloned() {
+        (h.sync_hotkeys)(cx)
+    }
+}
 
 /// The app that was frontmost before Kestrel took focus (paste target).
 #[derive(Default)]
@@ -245,6 +274,16 @@ impl Global for HotkeyLabels {}
 
 pub fn hotkey_label(id: &str, cx: &App) -> Option<String> {
     cx.try_global::<HotkeyLabels>()?.0.get(id).cloned()
+}
+
+/// Why a registered hotkey id could not be bound (e.g. "⌘Space is already used by
+/// another app"), published by the shell after every registration pass.
+#[derive(Default)]
+pub struct HotkeyErrors(pub std::collections::BTreeMap<&'static str, String>);
+impl Global for HotkeyErrors {}
+
+pub fn hotkey_error(id: &str, cx: &App) -> Option<String> {
+    cx.try_global::<HotkeyErrors>()?.0.get(id).cloned()
 }
 
 /// Short-lived global shortcuts (e.g. Esc while dictating). Ids live above the range the

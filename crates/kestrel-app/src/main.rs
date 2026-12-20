@@ -54,6 +54,12 @@ fn main() {
     if let Some(code) = kestrel_mod_capture::worker_main_if_requested() {
         std::process::exit(code)
     }
+    // `kestrel --launcher-index <file> <config>`: builds the launcher's file index in a
+    // short-lived helper so the crawl's heap never lives in the app (ADR-0073).
+    #[cfg(feature = "launcher")]
+    if let Some(code) = kestrel_mod_launcher::worker_main_if_requested() {
+        std::process::exit(code)
+    }
     reexec_with_space_efficient_malloc();
     logger::init();
     let started = Instant::now();
@@ -117,6 +123,9 @@ fn main() {
                 open_settings: std::rc::Rc::new(settings_window::open),
                 close_popover: std::rc::Rc::new(popover::close),
                 toggle_popover: std::rc::Rc::new(toggle_popover_from_hotkey),
+                commands: std::rc::Rc::new(commands::all),
+                telemetry: std::rc::Rc::new(telemetry::footer_view),
+                sync_hotkeys: std::rc::Rc::new(hotkeys::sync),
             });
 
             let (hk_tx, hk_rx) = async_channel::unbounded();
@@ -311,6 +320,9 @@ fn dev_open_on_launch(cx: &mut App) {
             );
         }
         ("onboarding", _) => onboarding::open(cx),
+        // The launcher (ADR-0073); `KESTREL_LAUNCHER_QUERY` pre-fills its search field.
+        #[cfg(feature = "launcher")]
+        ("launcher", _) => kestrel_mod_launcher::open(cx),
         ("menu", _) => {
             // After the first run-loop turn so the status item has a window.
             cx.spawn(async move |cx| {

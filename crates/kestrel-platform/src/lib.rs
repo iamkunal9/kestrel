@@ -227,6 +227,68 @@ pub fn displays() -> Vec<DisplayGeometry> {
     imp::displays()
 }
 
+/// The display under the mouse pointer (the one the user is working on), for surfaces
+/// that open centred on "the active screen". `None` when unknown.
+pub fn active_display() -> Option<u32> {
+    imp::active_display()
+}
+
+// ---------------------------------------------------------------- keyboard shortcuts
+
+/// System keyboard shortcuts that can collide with Kestrel's.
+pub mod keyboard {
+    /// Whether macOS's "Show Spotlight search" shortcut (⌘Space by default) is turned
+    /// on in System Settings › Keyboard › Keyboard Shortcuts › Spotlight. Re-read on
+    /// every call (cheap preferences read), so it reflects changes made meanwhile.
+    pub fn spotlight_shortcut_enabled() -> bool {
+        super::imp::keyboard::spotlight_shortcut_enabled()
+    }
+
+    /// Open System Settings › Keyboard (its Keyboard Shortcuts… button lists Spotlight).
+    pub fn open_shortcut_settings() -> bool {
+        super::imp::keyboard::open_shortcut_settings()
+    }
+}
+
+// ---------------------------------------------------------------- process priority
+
+/// Scheduling for short-lived helper processes.
+pub mod process {
+    /// Put the calling process in the background band: lowest CPU priority and
+    /// throttled disk I/O (`PRIO_DARWIN_BG` on macOS, `nice 19` elsewhere). For helper
+    /// processes doing bulk work, e.g. the launcher index crawl.
+    pub fn enter_background() -> bool {
+        super::imp::process::enter_background()
+    }
+
+    /// Highest resident memory of the calling process so far, in bytes.
+    pub fn peak_resident_bytes() -> u64 {
+        let mut r = std::mem::MaybeUninit::<libc::rusage>::zeroed();
+        // SAFETY: getrusage fills the struct we pass; zeroed is a valid rusage.
+        let ok = unsafe { libc::getrusage(libc::RUSAGE_SELF, r.as_mut_ptr()) } == 0;
+        if !ok {
+            return 0;
+        }
+        // SAFETY: initialised by the successful call above.
+        let max = unsafe { r.assume_init() }.ru_maxrss.max(0) as u64;
+        // Bytes on macOS, kilobytes on Linux.
+        if cfg!(target_os = "macos") {
+            max
+        } else {
+            max * 1024
+        }
+    }
+
+    /// Ask a helper process we started to stop (SIGTERM).
+    pub fn terminate(pid: u32) {
+        let Ok(pid) = libc::pid_t::try_from(pid) else {
+            return;
+        };
+        // SAFETY: plain syscall; a stale pid at worst signals nothing (ESRCH).
+        unsafe { libc::kill(pid, libc::SIGTERM) };
+    }
+}
+
 // ---------------------------------------------------------------- time
 
 /// Local wall-clock hour (0–23) and minute for `at`.
@@ -829,7 +891,19 @@ pub mod fsindex {
             latency: Duration,
             events: async_channel::Sender<FsEvent>,
         ) -> Result<Self, PlatformError> {
-            imp::fsindex::FsWatch::start(paths, since, latency, events).map(Self)
+            imp::fsindex::FsWatch::start(paths, &[], since, latency, events).map(Self)
+        }
+        /// Like [`FsWatch::start`], but events at or below `exclude` (at most 8 paths,
+        /// extra ones are ignored) are filtered out by the OS before they reach us, e.g.
+        /// `~/Library`, whose caches change constantly.
+        pub fn start_excluding(
+            paths: &[PathBuf],
+            exclude: &[PathBuf],
+            since: Option<u64>,
+            latency: Duration,
+            events: async_channel::Sender<FsEvent>,
+        ) -> Result<Self, PlatformError> {
+            imp::fsindex::FsWatch::start(paths, exclude, since, latency, events).map(Self)
         }
         /// Deliver pending events now (call when the launcher opens).
         pub fn flush(&self) {

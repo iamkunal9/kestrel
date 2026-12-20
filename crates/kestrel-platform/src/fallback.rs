@@ -53,6 +53,26 @@ pub fn displays() -> Vec<DisplayGeometry> {
     Vec::new()
 }
 
+pub fn active_display() -> Option<u32> {
+    None
+}
+
+pub mod keyboard {
+    pub fn spotlight_shortcut_enabled() -> bool {
+        false
+    }
+    pub fn open_shortcut_settings() -> bool {
+        false
+    }
+}
+
+pub mod process {
+    pub fn enter_background() -> bool {
+        // SAFETY: plain syscall on the calling process.
+        unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 19) == 0 }
+    }
+}
+
 pub mod clipboard {
     use crate::clipboard::{Access, KeychainError, Payload, SessionEvent, Snapshot};
     use std::io::Read;
@@ -274,6 +294,7 @@ pub mod fsindex {
     pub struct FsWatch;
     impl FsWatch {
         pub fn start(
+            _: &[PathBuf],
             _: &[PathBuf],
             _: Option<u64>,
             _: Duration,

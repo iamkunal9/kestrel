@@ -441,3 +441,30 @@ pub mod capture {
     /// Drags shorter than this (points) count as a click.
     pub const MIN_DRAG: f32 = 4.0;
 }
+
+// ---- launcher: ⌘Space window (design: `KestrelSpotlightLauncher`, ADR-0073)
+pub mod launcher {
+    use gpui::{Pixels, px};
+
+    /// Window width (the design's `max-w-xl`).
+    pub const WIDTH: f32 = 576.;
+    /// Window height: search bar, filter chips, about eight result rows, footer.
+    pub const HEIGHT: f32 = 560.;
+    /// Share of the free space above the window on the active display: keeps it in
+    /// the upper third, like Spotlight.
+    pub const TOP_SHARE: f32 = 0.3;
+    /// Kestrel glyph tile in the search bar.
+    pub const LOGO_TILE: Pixels = px(28.);
+    pub const LOGO_ICON: f32 = 14.;
+    pub const SEARCH_ICON: f32 = 18.;
+    /// Row icon tile (`w-8 h-8`) and the glyph inside it.
+    pub const TILE: Pixels = px(32.);
+    pub const TILE_ICON: f32 = 18.;
+    /// App icon bitmap side in pixels: the 32 pt tile on a 2× display.
+    pub const APP_ICON_PX: u32 = 64;
+    /// Static caret (no blink timer: an idle open window costs no frames).
+    pub const CARET_W: Pixels = px(1.5);
+    pub const CARET_H: Pixels = px(16.);
+    /// Vertical padding of chips and hint badges (`py-0.5` / `py-1`).
+    pub const CHIP_PAD_Y: Pixels = px(2.);
+}

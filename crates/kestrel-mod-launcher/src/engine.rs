@@ -51,6 +51,40 @@ pub struct Hit {
     pub score: i64,
 }
 
+/// Why the index file has to be (re)built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BuildReason {
+    Missing,
+    /// Built with other rules or roots.
+    ConfigChanged,
+    /// The FSEvents history no longer covers it (too old, volume history reset).
+    HistoryGone,
+    /// Corrupt, truncated or unreadable.
+    Unusable,
+}
+
+/// What the caller should do after [`Engine::apply_change`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Followup {
+    None,
+    /// Events were lost or a whole root changed: crawl again.
+    Rebuild,
+    /// The overlay is large: write a fresh file (a crawl gives the same result).
+    Compact,
+}
+
+/// Outcome of [`Engine::build_file`] (counts only, never names).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BuildReport {
+    /// Entries written.
+    pub entries: u32,
+    /// Entries the crawl returned (before unreachable ones were dropped).
+    pub crawled: usize,
+    /// Folders that could not be read.
+    pub unreadable_dirs: u32,
+    pub secs: f64,
+}
+
 /// Index sizes, for logs and settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Stats {
@@ -116,45 +150,35 @@ impl<F: FsOps> Engine<F> {
         rules: Rules,
         fs: F,
     ) -> io::Result<Self> {
+        let (mut engine, reason) = Self::open(index_path, roots, rules, fs);
+        if reason.is_some() {
+            engine.rebuild()?;
+        }
+        Ok(engine)
+    }
+
+    /// Like [`Engine::open_or_build`] but never crawls: when the file cannot be used the
+    /// engine starts on an empty index (apps and frecent items still match) and the
+    /// reason is returned, so the caller can build the file elsewhere (the app does it
+    /// in a helper process, ADR-0073) and then call [`Engine::reload`].
+    pub fn open(
+        index_path: impl Into<PathBuf>,
+        roots: Vec<PathBuf>,
+        rules: Rules,
+        fs: F,
+    ) -> (Self, Option<BuildReason>) {
         let index_path = index_path.into();
         let config_hash = config_hash(&rules, &roots);
-        let anchor = roots.first().cloned().unwrap_or_else(|| PathBuf::from("/"));
+        let anchor = anchor(&roots);
         let uuid_now = fs.history_uuid(&anchor);
-        let id_now = fs.current_event_id();
-
-        let loaded = match Index::open(&index_path) {
-            Ok(idx) if idx.meta().rules_hash != config_hash => {
-                log::info!("launcher index: rules or roots changed, rebuilding");
-                None
-            }
-            Ok(idx) if is_stale(idx.meta(), uuid_now.as_deref(), id_now) => {
-                log::info!("launcher index: FSEvents history no longer covers it, rebuilding");
-                None
-            }
-            Ok(idx) => Some(idx),
-            Err(IndexError::Io(e)) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => {
-                log::warn!("launcher index unusable ({e}), rebuilding");
-                None
-            }
+        let (index, reason) = match check_file(&index_path, config_hash, &fs, uuid_now.as_deref()) {
+            Ok(idx) => (idx, None),
+            Err(reason) => (Index::empty(), Some(reason)),
         };
-        let (index, resume_from) = match loaded {
-            Some(idx) => {
-                let m = idx.meta();
-                let resume = match (&m.history_uuid, &uuid_now) {
-                    (Some(a), Some(b)) if a == b && m.last_event_id > 0 => Some(m.last_event_id),
-                    _ => None,
-                };
-                (idx, resume)
-            }
-            None => (
-                crawl_and_write(&fs, &index_path, &roots, &rules, config_hash)?,
-                None,
-            ),
-        };
+        let resume_from = resume_point(index.meta(), uuid_now.as_deref());
         let apps = AppIndex::new(fs.list_apps());
         let meta = index.meta().clone();
-        Ok(Self {
+        let engine = Self {
             overlay: Overlay::new(&index),
             index,
             fs,
@@ -167,9 +191,73 @@ impl<F: FsOps> Engine<F> {
             frecency: Frecency::new(),
             history_uuid: meta.history_uuid,
             last_event_id: meta.last_event_id,
-            resume_from,
+            resume_from: if reason.is_none() { resume_from } else { None },
             compact_threshold: COMPACT_THRESHOLD,
-        })
+        };
+        (engine, reason)
+    }
+
+    /// Crawl `roots` and write the index file without keeping it open: what the index
+    /// helper process runs (ADR-0073).
+    pub fn build_file(
+        index_path: &Path,
+        roots: &[PathBuf],
+        rules: &Rules,
+        fs: &F,
+    ) -> io::Result<BuildReport> {
+        crawl_and_write(fs, index_path, roots, rules, config_hash(rules, roots))
+    }
+
+    /// Switch to the file at the index path after it was rebuilt elsewhere. On success
+    /// the overlay is cleared and [`Engine::resume_from`] is the file's event position;
+    /// on failure the current index stays and the reason is returned.
+    pub fn reload(&mut self) -> Result<(), BuildReason> {
+        let uuid_now = self.fs.history_uuid(&anchor(&self.roots));
+        let index = check_file(
+            &self.index_path,
+            self.config_hash,
+            &self.fs,
+            uuid_now.as_deref(),
+        )?;
+        let m = index.meta();
+        self.resume_from = resume_point(m, uuid_now.as_deref());
+        self.history_uuid = m.history_uuid.clone();
+        self.last_event_id = m.last_event_id;
+        self.overlay = Overlay::new(&index);
+        self.index = index;
+        self.masks = OnceLock::new();
+        Ok(())
+    }
+
+    /// True once a real index file is open (not the empty placeholder).
+    pub fn has_index(&self) -> bool {
+        !self.index.is_placeholder()
+    }
+
+    /// Header of the open index file.
+    pub fn meta(&self) -> &IndexMeta {
+        self.index.meta()
+    }
+
+    /// The event stream was applied up to `id` before the last quit with an empty
+    /// overlay (saved next to the index for this very file): resume from there instead
+    /// of the older position in the header, so the replay is shorter.
+    pub fn resume_from_saved(&mut self, id: u64) {
+        if let Some(from) = self.resume_from
+            && id > from
+        {
+            self.resume_from = Some(id);
+            self.last_event_id = self.last_event_id.max(id);
+        }
+    }
+
+    /// Bundle identifier of an installed app, by its path.
+    pub fn app_bundle_id(&self, path: &Path) -> Option<&str> {
+        self.apps
+            .apps()
+            .iter()
+            .find(|a| a.path == path)
+            .and_then(|a| a.bundle_id.as_deref())
     }
 
     /// Use `file` for frecency (loaded now, saved on every [`Engine::record_open`]).
@@ -213,9 +301,11 @@ impl<F: FsOps> Engine<F> {
         }
     }
 
-    /// Drop optional heap structures (fuzzy masks); call when the launcher closes.
+    /// Drop optional heap structures (fuzzy masks) and let the kernel reclaim the
+    /// mapped index pages; call when the launcher has been closed for a while.
     pub fn trim(&mut self) {
         self.masks = OnceLock::new();
+        self.index.release_pages();
     }
 
     /// Reload the installed-apps list.
@@ -354,6 +444,35 @@ impl<F: FsOps> Engine<F> {
         }
     }
 
+    /// Apply one file-system event without ever crawling or compacting in this
+    /// process: per-directory changes go into the overlay; the return value says when
+    /// the caller should rebuild the file (events lost, or the overlay is large enough
+    /// to be worth compacting), which the app does in a helper process (ADR-0073).
+    pub fn apply_change(&mut self, event: FsEvent) -> Followup {
+        match event {
+            FsEvent::HistoryDone => Followup::None,
+            FsEvent::RescanAll => Followup::Rebuild,
+            FsEvent::Changed { dir, subtree } => {
+                if !self.has_index()
+                    || self.rules.excludes(&dir)
+                    || !self.roots.iter().any(|r| dir.starts_with(r))
+                {
+                    return Followup::None;
+                }
+                if subtree && self.roots.contains(&dir) {
+                    // Rescanning a whole root is a crawl: not in this process.
+                    return Followup::Rebuild;
+                }
+                self.refresh_dir(&dir, subtree);
+                if self.overlay.change_count() >= self.compact_threshold {
+                    Followup::Compact
+                } else {
+                    Followup::None
+                }
+            }
+        }
+    }
+
     fn refresh_dir(&mut self, dir: &Path, subtree: bool) {
         let id = View::new(&self.index, &self.overlay).lookup(dir);
         let Some(id) = id else {
@@ -424,13 +543,14 @@ impl<F: FsOps> Engine<F> {
 
     /// Crawl everything again (rules changed, events dropped).
     pub fn rebuild(&mut self) -> io::Result<()> {
-        self.index = crawl_and_write(
+        crawl_and_write(
             &self.fs,
             &self.index_path,
             &self.roots,
             &self.rules,
             self.config_hash,
         )?;
+        self.index = Index::open(&self.index_path).map_err(io_err)?;
         let m = self.index.meta();
         self.history_uuid = m.history_uuid.clone();
         self.last_event_id = m.last_event_id;
@@ -469,15 +589,53 @@ fn is_stale(meta: &IndexMeta, uuid_now: Option<&str>, id_now: u64) -> bool {
     id_now < meta.last_event_id || id_now - meta.last_event_id > REPLAY_LIMIT
 }
 
+fn anchor(roots: &[PathBuf]) -> PathBuf {
+    roots.first().cloned().unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// Open the index file if it is valid, built with `config_hash` and still covered by
+/// the FSEvents history.
+fn check_file(
+    path: &Path,
+    config_hash: u64,
+    fs: &impl FsOps,
+    uuid_now: Option<&str>,
+) -> Result<Index, BuildReason> {
+    match Index::open(path) {
+        Ok(idx) if idx.meta().rules_hash != config_hash => {
+            log::info!("launcher index: rules or roots changed");
+            Err(BuildReason::ConfigChanged)
+        }
+        Ok(idx) if is_stale(idx.meta(), uuid_now, fs.current_event_id()) => {
+            log::info!("launcher index: FSEvents history no longer covers it");
+            Err(BuildReason::HistoryGone)
+        }
+        Ok(idx) => Ok(idx),
+        Err(IndexError::Io(e)) if e.kind() == io::ErrorKind::NotFound => Err(BuildReason::Missing),
+        Err(e) => {
+            log::warn!("launcher index unusable ({e})");
+            Err(BuildReason::Unusable)
+        }
+    }
+}
+
+/// Where to replay events from for a file with header `m`.
+fn resume_point(m: &IndexMeta, uuid_now: Option<&str>) -> Option<u64> {
+    match (&m.history_uuid, uuid_now) {
+        (Some(a), Some(b)) if a == b && m.last_event_id > 0 => Some(m.last_event_id),
+        _ => None,
+    }
+}
+
 fn crawl_and_write(
     fs: &impl FsOps,
     path: &Path,
     roots: &[PathBuf],
     rules: &Rules,
     config_hash: u64,
-) -> io::Result<Index> {
+) -> io::Result<BuildReport> {
     // Take the event position before crawling so changes during the crawl are replayed.
-    let anchor = roots.first().cloned().unwrap_or_else(|| PathBuf::from("/"));
+    let anchor = anchor(roots);
     let last_event_id = fs.current_event_id();
     let history_uuid = fs.history_uuid(&anchor);
     let cancel = AtomicBool::new(false);
@@ -495,12 +653,16 @@ fn crawl_and_write(
         created: now_secs(),
     };
     let n = index::write(path, &walk.entries, &meta)?;
+    let errors = walk.errors;
     drop(walk);
-    log::info!(
-        "launcher index built: {n} of {crawled} entries in {:.1}s",
-        started.elapsed().as_secs_f64()
-    );
-    Index::open(path).map_err(io_err)
+    let secs = started.elapsed().as_secs_f64();
+    log::info!("launcher index built: {n} of {crawled} entries in {secs:.1}s");
+    Ok(BuildReport {
+        entries: n,
+        crawled,
+        unreadable_dirs: errors,
+        secs,
+    })
 }
 
 fn file_name(path: &Path) -> String {
@@ -627,6 +789,102 @@ mod tests {
         assert_eq!(vsc[0].name, "Visual Studio Code");
         assert!(e.search("read", 5, &AtomicBool::new(true)).is_empty());
         assert!(e.stats().entries >= 7);
+    }
+
+    #[test]
+    fn open_never_crawls_and_reload_picks_up_an_external_build() {
+        let s = setup();
+        let (mut e, reason) =
+            Engine::open(&s.idx, vec![s.root.clone()], Rules::new(&s.root), fake_fs());
+        assert_eq!(reason, Some(BuildReason::Missing));
+        assert!(!e.has_index());
+        assert_eq!(e.fs.walks.load(Ordering::Relaxed), 0);
+        // Apps still match while the index is being built; files do not yet.
+        assert_eq!(names(&e, "vsc"), ["Visual Studio Code"]);
+        assert!(names(&e, "quarterly").is_empty());
+        // Events are ignored without an index.
+        let changed = FsEvent::Changed {
+            dir: s.root.join("proj"),
+            subtree: false,
+        };
+        assert_eq!(e.apply_change(changed.clone()), Followup::None);
+
+        // The helper process writes the file; the engine switches to it.
+        let report = Engine::build_file(
+            &s.idx,
+            std::slice::from_ref(&s.root),
+            &Rules::new(&s.root),
+            &fake_fs(),
+        )
+        .unwrap();
+        assert!(report.entries >= 7 && report.crawled >= report.entries as usize);
+        e.reload().unwrap();
+        assert!(e.has_index());
+        assert_eq!(names(&e, "quarterly"), ["Quarterly Report.pdf"]);
+        assert_eq!(e.fs.walks.load(Ordering::Relaxed), 0, "no crawl in process");
+
+        // Per-directory changes stay in process; lost events ask for a rebuild.
+        fs::write(s.root.join("proj/new_notes.txt"), b"").unwrap();
+        assert_eq!(e.apply_change(changed), Followup::None);
+        assert_eq!(names(&e, "new_notes"), ["new_notes.txt"]);
+        assert_eq!(e.apply_change(FsEvent::RescanAll), Followup::Rebuild);
+        assert_eq!(
+            e.apply_change(FsEvent::Changed {
+                dir: s.root.clone(),
+                subtree: true
+            }),
+            Followup::Rebuild
+        );
+        e.set_compact_threshold(1);
+        fs::write(s.root.join("proj/more.txt"), b"").unwrap();
+        assert_eq!(
+            e.apply_change(FsEvent::Changed {
+                dir: s.root.join("proj"),
+                subtree: false
+            }),
+            Followup::Compact
+        );
+        assert_eq!(e.fs.walks.load(Ordering::Relaxed), 0);
+
+        // A build with other rules is not picked up.
+        Engine::build_file(
+            &s.idx,
+            std::slice::from_ref(&s.root),
+            &Rules::new(&s.root).with_exclusions(["proj"]),
+            &fake_fs(),
+        )
+        .unwrap();
+        assert_eq!(e.reload(), Err(BuildReason::ConfigChanged));
+        assert_eq!(names(&e, "quarterly"), ["Quarterly Report.pdf"]);
+        assert_eq!(
+            e.app_bundle_id(Path::new("/Applications/Visual Studio Code.app")),
+            Some("com.example.code")
+        );
+    }
+
+    #[test]
+    fn saved_event_position_shortens_the_replay() {
+        let s = setup();
+        let fsx = fake_fs();
+        *fsx.uuid.lock().unwrap() = Some("H1".into());
+        fsx.event_id.store(1_000, Ordering::Relaxed);
+        Engine::build_file(
+            &s.idx,
+            std::slice::from_ref(&s.root),
+            &Rules::new(&s.root),
+            &fsx,
+        )
+        .unwrap();
+        let fsx = fake_fs();
+        *fsx.uuid.lock().unwrap() = Some("H1".into());
+        fsx.event_id.store(3_000, Ordering::Relaxed);
+        let (mut e, reason) = Engine::open(&s.idx, vec![s.root.clone()], Rules::new(&s.root), fsx);
+        assert_eq!(reason, None);
+        assert_eq!(e.resume_from(), Some(1_000));
+        e.resume_from_saved(500);
+        assert_eq!(e.resume_from(), Some(1_000), "never moves back");
+        e.resume_from_saved(2_500);
+        assert_eq!(e.resume_from(), Some(2_500));
     }
 
     #[test]

@@ -134,6 +134,22 @@ pub enum TelemetryFormat {
     CpuMem,
     /// "11.4 MB RAM · 0.2% CPU" (settings sidebar).
     MemCpu,
+    /// "0.2% CPU · 11.4 MB RAM" (launcher footer).
+    CpuMemLabeled,
+}
+
+/// A ticking "0.2% CPU · 11 MB RAM" view for a module window's footer
+/// (`shell::telemetry_view`); `None` when telemetry is turned off.
+pub fn footer_view(window: &mut Window, cx: &mut gpui::App) -> Option<gpui::AnyView> {
+    use gpui::AppContext;
+    if !show_metrics(cx) {
+        return None;
+    }
+    let model = cx.new(|cx| TelemetryModel::new(window, cx));
+    Some(
+        cx.new(|cx| TelemetryText::new(model, TelemetryFormat::CpuMemLabeled, cx))
+            .into(),
+    )
 }
 
 /// A small view of its own, so a tick re-renders only this text and the window root;
@@ -165,6 +181,9 @@ impl Render for TelemetryText {
         let text = match self.format {
             TelemetryFormat::CpuMem => format!("{} · {}", t.cpu_text(), t.mem_text()),
             TelemetryFormat::MemCpu => format!("{} RAM · {} CPU", t.mem_text(), t.cpu_text()),
+            TelemetryFormat::CpuMemLabeled => {
+                format!("{} CPU · {} RAM", t.cpu_text(), t.mem_text())
+            }
         };
         div()
             .t_mono_sm()

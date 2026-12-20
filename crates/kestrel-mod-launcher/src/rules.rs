@@ -68,6 +68,9 @@ pub struct Rules {
     home: PathBuf,
     extra_paths: Vec<PathBuf>,
     extra_names: Vec<String>,
+    /// Extra roots inside `~/Library` (iCloud Drive, cloud storage) whose events must
+    /// not be dropped by the `~/Library` exclusion.
+    included: Vec<PathBuf>,
 }
 
 impl Rules {
@@ -77,6 +80,7 @@ impl Rules {
             home: home.into(),
             extra_paths: Vec::new(),
             extra_names: Vec::new(),
+            included: Vec::new(),
         }
     }
 
@@ -103,6 +107,19 @@ impl Rules {
         self.extra_paths.dedup();
         self.extra_names.sort();
         self.extra_names.dedup();
+        self
+    }
+
+    /// Allow folders that would otherwise be excluded by location (an extra root
+    /// inside `~/Library`). Names below them are still filtered as usual.
+    pub fn with_included<I, P>(mut self, paths: I) -> Self
+    where
+        I: IntoIterator<Item = P>,
+        P: Into<PathBuf>,
+    {
+        self.included.extend(paths.into_iter().map(Into::into));
+        self.included.sort();
+        self.included.dedup();
         self
     }
 
@@ -139,9 +156,18 @@ impl Rules {
     /// True when `path` lies at or below an excluded directory, or inside a bundle.
     /// Used to drop file-system events the index does not care about.
     pub fn excludes(&self, path: &Path) -> bool {
-        if self.skips_path(path) || path.starts_with(self.home.join("Library")) {
+        let included = self.included.iter().find(|p| path.starts_with(p));
+        if self.skips_path(path) {
             return true;
         }
+        if included.is_none() && path.starts_with(self.home.join("Library")) {
+            return true;
+        }
+        // Only names below an included root count (its own path has "Library" in it).
+        let path = match included {
+            Some(root) => path.strip_prefix(root).unwrap_or(path),
+            None => path,
+        };
         let mut comps = path.components().peekable();
         while let Some(c) = comps.next() {
             let Some(name) = c.as_os_str().to_str() else {
@@ -175,6 +201,13 @@ impl Rules {
         for p in &self.extra_paths {
             h.write(p.as_os_str().as_encoded_bytes());
             h.write(b"\0");
+        }
+        if !self.included.is_empty() {
+            h.write(b"\0included");
+            for p in &self.included {
+                h.write(p.as_os_str().as_encoded_bytes());
+                h.write(b"\0");
+            }
         }
         h.finish()
     }
@@ -220,6 +253,18 @@ mod tests {
         let p = Path::new(path);
         let name = p.file_name().unwrap().to_str().unwrap();
         r.decide(name, p, 1)
+    }
+
+    #[test]
+    fn included_library_roots_keep_their_events() {
+        let r = rules();
+        let icloud = "/home/u/Library/Mobile Documents/com~apple~CloudDocs";
+        assert!(r.excludes(Path::new(icloud)));
+        let r = rules().with_included(["/home/u/Library/Mobile Documents"]);
+        assert!(!r.excludes(Path::new(icloud)));
+        assert!(r.excludes(Path::new("/home/u/Library/Caches")));
+        assert!(r.excludes(Path::new("/home/u/Library/Mobile Documents/x/node_modules")));
+        assert_ne!(rules().hash(), r.hash());
     }
 
     #[test]

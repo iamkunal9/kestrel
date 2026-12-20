@@ -479,6 +479,8 @@ const EV_IDS_WRAPPED: u32 = 0x08;
 const EV_HISTORY_DONE: u32 = 0x10;
 const EV_ROOT_CHANGED: u32 = 0x20;
 const QOS_CLASS_UTILITY: u32 = 0x11;
+/// `FSEventStreamSetExclusionPaths` limit.
+const MAX_EXCLUSIONS: usize = 8;
 
 #[link(name = "CoreServices", kind = "framework")]
 unsafe extern "C" {
@@ -492,6 +494,7 @@ unsafe extern "C" {
         flags: u32,
     ) -> *mut c_void;
     fn FSEventStreamSetDispatchQueue(stream: *mut c_void, queue: *mut c_void);
+    fn FSEventStreamSetExclusionPaths(stream: *mut c_void, paths: *const c_void) -> u8;
     fn FSEventStreamStart(stream: *mut c_void) -> u8;
     fn FSEventStreamStop(stream: *mut c_void);
     fn FSEventStreamInvalidate(stream: *mut c_void);
@@ -586,6 +589,7 @@ unsafe impl Sync for FsWatch {}
 impl FsWatch {
     pub fn start(
         paths: &[PathBuf],
+        exclude: &[PathBuf],
         since: Option<u64>,
         latency: Duration,
         events: async_channel::Sender<FsEvent>,
@@ -609,8 +613,10 @@ impl FsWatch {
             release: std::ptr::null(),
             copy_description: std::ptr::null(),
         };
-        // SAFETY: valid callback, context (copied by FSEvents) and CFArray of CFStrings;
-        // `ctx` stays alive until Drop. On failure we tear down what was created.
+        // SAFETY: valid callback, context (copied by FSEvents) and CFArrays of CFStrings
+        // (FSEvents copies the exclusion array; it is set before the stream starts, as
+        // documented); `ctx` stays alive until Drop. On failure we tear down what was
+        // created.
         unsafe {
             let stream = FSEventStreamCreate(
                 std::ptr::null(),
@@ -624,6 +630,18 @@ impl FsWatch {
             if stream.is_null() {
                 drop(Box::from_raw(ctx));
                 return Err(PlatformError("FSEventStreamCreate failed".into()));
+            }
+            if !exclude.is_empty() {
+                // FSEvents accepts at most 8 exclusion paths.
+                let ex: Vec<CFString> = exclude
+                    .iter()
+                    .take(MAX_EXCLUSIONS)
+                    .map(|p| CFString::new(&p.to_string_lossy()))
+                    .collect();
+                let ex = CFArray::from_CFTypes(&ex);
+                if FSEventStreamSetExclusionPaths(stream, ex.as_concrete_TypeRef().cast()) == 0 {
+                    log::debug!("FSEventStreamSetExclusionPaths refused the exclusions");
+                }
             }
             let attr =
                 dispatch_queue_attr_make_with_qos_class(std::ptr::null(), QOS_CLASS_UTILITY, 0);
@@ -1078,6 +1096,7 @@ mod tests {
         let (tx, rx) = async_channel::unbounded();
         let w = FsWatch::start(
             std::slice::from_ref(&t.0),
+            &[],
             None,
             Duration::from_millis(100),
             tx,
@@ -1099,11 +1118,43 @@ mod tests {
     }
 
     #[test]
+    fn fsindex_watch_excluded_paths_are_silent() {
+        let t = temp_dir("exclude");
+        let noisy = t.0.join("noisy");
+        std::fs::create_dir_all(&noisy).unwrap();
+        let (tx, rx) = async_channel::unbounded();
+        let w = FsWatch::start(
+            std::slice::from_ref(&t.0),
+            std::slice::from_ref(&noisy),
+            None,
+            Duration::from_millis(100),
+            tx,
+        )
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        std::fs::write(noisy.join("cache.bin"), b"n").unwrap();
+        std::fs::write(t.0.join("kept.txt"), b"n").unwrap();
+        w.flush();
+        let dir = t.0.clone();
+        assert!(wait_for(&rx, |e| matches!(
+            e,
+            FsEvent::Changed { dir: d, .. } if *d == dir
+        )));
+        while let Ok(e) = rx.try_recv() {
+            assert!(
+                !matches!(&e, FsEvent::Changed { dir: d, .. } if d.starts_with(&noisy)),
+                "excluded folder reported"
+            );
+        }
+    }
+
+    #[test]
     fn fsindex_watch_history_done() {
         let t = temp_dir("history");
         let (tx, rx) = async_channel::unbounded();
         let _w = FsWatch::start(
             std::slice::from_ref(&t.0),
+            &[],
             Some(current_event_id()),
             Duration::from_millis(100),
             tx,
