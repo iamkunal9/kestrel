@@ -3,6 +3,7 @@ pub mod capture;
 pub mod clipboard;
 mod displays;
 pub mod fn_tap;
+pub mod fsindex;
 pub mod hotkeys;
 pub mod http;
 pub(crate) mod imageio;

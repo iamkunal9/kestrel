@@ -249,3 +249,57 @@ pub mod lid {
         }
     }
 }
+
+pub mod fsindex {
+    use crate::PlatformError;
+    use crate::fsindex::{AppInfo, Decide, EntryKind, FsEvent, Walk};
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
+
+    fn unsupported<T>() -> Result<T, PlatformError> {
+        Err(PlatformError(
+            "the launcher index is macOS only for now".into(),
+        ))
+    }
+    pub fn walk(_: &[PathBuf], _: usize, _: &Decide, _: &AtomicBool) -> Walk {
+        Walk {
+            entries: Vec::new(),
+            errors: 0,
+        }
+    }
+    pub fn list_dir(_: &Path) -> std::io::Result<Vec<(String, EntryKind, u32)>> {
+        Ok(Vec::new())
+    }
+    pub struct FsWatch;
+    impl FsWatch {
+        pub fn start(
+            _: &[PathBuf],
+            _: Option<u64>,
+            _: Duration,
+            _: async_channel::Sender<FsEvent>,
+        ) -> Result<Self, PlatformError> {
+            unsupported()
+        }
+        pub fn flush(&self) {}
+        pub fn last_event_id(&self) -> u64 {
+            0
+        }
+    }
+    pub fn current_event_id() -> u64 {
+        0
+    }
+    pub fn history_uuid(_: &Path) -> Option<String> {
+        None
+    }
+    pub fn list_apps() -> Vec<AppInfo> {
+        Vec::new()
+    }
+    pub fn open(_: &Path) -> Result<(), PlatformError> {
+        unsupported()
+    }
+    pub fn reveal(_: &Path) {}
+    pub fn icon_png(_: &Path, _: u32) -> Option<Vec<u8>> {
+        None
+    }
+}

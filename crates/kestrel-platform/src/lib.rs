@@ -742,6 +742,148 @@ pub enum LoginItemStatus {
 /// Keeping a MacBook awake with the lid closed (ADR-0066): `pmset -a disablesleep`
 /// through a sudoers rule installed once with an admin prompt. Every function blocks;
 /// call from a background thread.
+/// File-system access for the launcher's own file index (ADR-0072). Spotlight is not
+/// used: the user keeps it disabled. All functions block; call them off the main thread.
+pub mod fsindex {
+    use super::*;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::AtomicBool;
+
+    /// Sentinel parent of a walk root.
+    pub const NO_PARENT: u32 = u32::MAX;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum EntryKind {
+        File,
+        Dir,
+        /// A package directory (`.app`, `.framework`, `.photoslibrary`, …) indexed as a
+        /// single item and never descended into.
+        Bundle,
+        Symlink,
+    }
+
+    /// One entry from a crawl. Entries reference their parent by index into the same
+    /// `Vec`; roots have `parent == NO_PARENT` and their full path as `name`.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct WalkEntry {
+        pub parent: u32,
+        pub name: String,
+        pub kind: EntryKind,
+        /// Modification time, seconds since the Unix epoch (saturating).
+        pub mtime: u32,
+    }
+
+    /// What to do with a directory the walker reached.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Visit {
+        /// Index it and its children.
+        Descend,
+        /// Index it but not its children (bundles, depth limit).
+        Leaf,
+        /// Neither (node_modules, .git, caches, user exclusions).
+        Skip,
+    }
+
+    /// `decide(dir_name, full_path, depth)` is asked for every directory (and bundle)
+    /// below a root; files are always indexed.
+    pub type Decide = dyn Fn(&str, &Path, u32) -> Visit + Sync;
+
+    pub struct Walk {
+        pub entries: Vec<WalkEntry>,
+        /// Directories that could not be read (permission, vanished).
+        pub errors: u32,
+    }
+
+    /// Crawl `roots` with `threads` workers (`getattrlistbulk` on macOS). Stops early,
+    /// returning what it has, when `cancel` is set.
+    pub fn walk(roots: &[PathBuf], threads: usize, decide: &Decide, cancel: &AtomicBool) -> Walk {
+        imp::fsindex::walk(roots, threads, decide, cancel)
+    }
+
+    /// One directory's direct children: `(name, kind, mtime)`. Used to apply a change
+    /// event by diffing the directory against the index.
+    pub fn list_dir(dir: &Path) -> std::io::Result<Vec<(String, EntryKind, u32)>> {
+        imp::fsindex::list_dir(dir)
+    }
+
+    /// A change reported by the file-system event stream.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub enum FsEvent {
+        /// Something changed directly inside `dir`: re-list it. With `subtree`, rescan
+        /// everything below it too (`MustScanSubDirs`).
+        Changed { dir: PathBuf, subtree: bool },
+        /// Events were dropped, IDs wrapped or a root moved: rebuild the whole index.
+        RescanAll,
+        /// Replay of history since the requested event ID finished.
+        HistoryDone,
+    }
+
+    /// File-system event stream (FSEvents) over `paths`, delivering on its own queue.
+    /// `since`: replay history from this event ID (`None` = now). Stops on drop.
+    pub struct FsWatch(#[allow(dead_code)] imp::fsindex::FsWatch);
+
+    impl FsWatch {
+        pub fn start(
+            paths: &[PathBuf],
+            since: Option<u64>,
+            latency: Duration,
+            events: async_channel::Sender<FsEvent>,
+        ) -> Result<Self, PlatformError> {
+            imp::fsindex::FsWatch::start(paths, since, latency, events).map(Self)
+        }
+        /// Deliver pending events now (call when the launcher opens).
+        pub fn flush(&self) {
+            self.0.flush()
+        }
+        /// Last event ID delivered so far; persist it to resume after a restart.
+        pub fn last_event_id(&self) -> u64 {
+            self.0.last_event_id()
+        }
+    }
+
+    /// The newest event ID system-wide; with `history_uuid` decides replay vs recrawl.
+    pub fn current_event_id() -> u64 {
+        imp::fsindex::current_event_id()
+    }
+
+    /// Identifies the volume's FSEvents history; a different value means saved event
+    /// IDs are meaningless (history was discarded).
+    pub fn history_uuid(path: &Path) -> Option<String> {
+        imp::fsindex::history_uuid(path)
+    }
+
+    /// An installed application.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct AppInfo {
+        /// Display name ("Visual Studio Code").
+        pub name: String,
+        pub bundle_id: Option<String>,
+        pub path: PathBuf,
+    }
+
+    /// Apps in /Applications, /System/Applications, ~/Applications and CoreServices
+    /// (with their Utilities / one level of subfolders).
+    pub fn list_apps() -> Vec<AppInfo> {
+        imp::fsindex::list_apps()
+    }
+
+    /// Open a file, folder or app with its default handler.
+    pub fn open(path: &Path) -> Result<(), PlatformError> {
+        imp::fsindex::open(path)
+    }
+
+    /// Show the item selected in a Finder window.
+    pub fn reveal(path: &Path) {
+        imp::fsindex::reveal(path)
+    }
+
+    /// The Finder icon of `path` as PNG bytes, `px` square (≤ 256). Cheap to call for a
+    /// few dozen visible rows; cache by path.
+    pub fn icon_png(path: &Path, px: u32) -> Option<Vec<u8>> {
+        imp::fsindex::icon_png(path, px)
+    }
+}
+
 pub mod lid {
     use super::*;
     use std::path::Path;
