@@ -125,6 +125,9 @@ pub trait Module: 'static {
     fn activate(&self, _cx: &mut App) {}
     /// Module is disabled or the app is quitting: stop work and release resources.
     fn suspend(&self, _cx: &mut App) {}
+    /// The user chose Quit (menu, ⌘Q, power button), as opposed to a crash, an update
+    /// relaunch or a logout: end anything meant to survive only those (ADR-0066).
+    fn quit_requested(&self, _cx: &mut App) {}
 
     /// The module's card in the popover's 2×2 deck. Rendered only while the popover is open.
     fn card(&self, window: &mut Window, cx: &mut App) -> AnyElement;

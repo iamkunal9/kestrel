@@ -15,9 +15,11 @@ pub fn app_commands() -> Vec<Command> {
         })
         .subtitle("Application Support")
         .keywords(&["finder", "files"]),
-        Command::new("app.quit", "Quit Kestrel", "power", |_, cx| cx.quit())
-            .subtitle("⌘Q")
-            .keywords(&["exit"]),
+        Command::new("app.quit", "Quit Kestrel", "power", |_, cx| {
+            kestrel_module_api::shell::quit_by_user(cx)
+        })
+        .subtitle("⌘Q")
+        .keywords(&["exit"]),
     ]
 }
 

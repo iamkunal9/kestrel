@@ -65,7 +65,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0063](0063-dev-cert-minimal-keychain-access.md) | dev-cert.sh grants codesign access to its own key only; no partition-list changes | Accepted | 2026-12-20 |
 | [0064](0064-signed-self-updater.md) | Signed self-updater: P-256 manifest signature, same-signer code check, atomic swap | Accepted | 2026-12-20 |
 | [0065](0065-resume-keep-awake-after-restart.md) | Resume a manual Keep Awake session after Kestrel restarts | Accepted | 2026-12-20 |
+| [0066](0066-closed-lid-mode-sudoers-rule.md) | Closed-lid mode through a one-time sudoers rule with a crash watchdog; user Quit ends a saved session | Accepted | 2026-12-20 |
 
 ## Known decisions without an ADR yet
-- Closed-lid keep-awake (needs a privileged helper: `SMAppService.daemon` or sudoers rule for `pmset -a disablesleep`, plus a crash-safe watchdog) — out of v1 per ADR-0017.
 - Settled on 2026-12-19 with the user's "use the recommended defaults": cloud voice provider (ADR-0032), clipboard persistence default (ADR-0024), Globe-key onboarding (ADR-0033), product name (ADR-0007).

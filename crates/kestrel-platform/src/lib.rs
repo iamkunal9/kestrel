@@ -678,6 +678,40 @@ pub enum LoginItemStatus {
     Unavailable,
 }
 
+/// Keeping a MacBook awake with the lid closed (ADR-0066): `pmset -a disablesleep`
+/// through a sudoers rule installed once with an admin prompt. Every function blocks;
+/// call from a background thread.
+pub mod lid {
+    use super::*;
+    use std::path::Path;
+
+    pub fn helper_installed() -> bool {
+        imp::lid::helper_installed()
+    }
+    /// Shows the macOS admin password dialog.
+    pub fn install_helper() -> Result<(), PlatformError> {
+        imp::lid::install_helper()
+    }
+    /// Shows the macOS admin password dialog; also resets `disablesleep 0`.
+    pub fn uninstall_helper() -> Result<(), PlatformError> {
+        imp::lid::uninstall_helper()
+    }
+    pub fn set_sleep_disabled(on: bool) -> Result<(), PlatformError> {
+        imp::lid::set_sleep_disabled(on)
+    }
+    pub fn sleep_disabled() -> bool {
+        imp::lid::sleep_disabled()
+    }
+    pub fn lease_path() -> PathBuf {
+        imp::lid::lease_path()
+    }
+    /// Resets `disablesleep 0` after this process exits unless a newer Kestrel holds the
+    /// lease. Returns the watchdog's pid.
+    pub fn spawn_watchdog(lease: &Path) -> Result<u32, PlatformError> {
+        imp::lid::spawn_watchdog(lease)
+    }
+}
+
 pub mod login_item {
     use super::*;
     pub fn status() -> LoginItemStatus {

@@ -362,19 +362,55 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                             checkbox(&t, prefs.allow_display_sleep, true),
                         )),
                 )
-                .child(rule_row(
-                    &t,
-                    false,
-                    "Allow system sleep when display is closed (clamshell)",
-                    vec![
-                        muted(
-                            &t,
-                            "Always on: keeping a closed MacBook awake needs a privileged helper",
-                        )
-                        .into_any_element(),
-                    ],
-                    checkbox(&t, true, false),
-                ))
+                .child({
+                    let (installed, busy, error) = crate::lid::ui(cx);
+                    let note = if busy {
+                        "Waiting for your admin password…"
+                    } else {
+                        match installed {
+                            Some(true) => "Uses pmset disablesleep; sleep comes back when the session ends, even after a crash",
+                            Some(false) => "Asks once for your admin password to allow pmset disablesleep",
+                            None => "Checking…",
+                        }
+                    };
+                    let mut notes = vec![muted(&t, note).into_any_element()];
+                    if let Some(e) = error {
+                        notes.push(
+                            div()
+                                .t_body_sm()
+                                .text_color(t.colors.error)
+                                .child(e)
+                                .into_any_element(),
+                        );
+                    }
+                    rule_row(
+                        &t,
+                        false,
+                        "Stay awake with the lid closed (clamshell)",
+                        notes,
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(space::MD)
+                            .children((installed == Some(true) && !busy).then(|| {
+                                button(&t, "awake-lid-remove", "Remove", ButtonKind::Secondary)
+                                    .on_click(|_, _, cx| crate::lid::remove(cx))
+                            }))
+                            .child(
+                                div()
+                                    .id("awake-lid")
+                                    .when(!busy, |d| {
+                                        d.cursor_pointer()
+                                            .on_click(|_, _, cx| crate::lid::toggle(cx))
+                                    })
+                                    .child(checkbox(
+                                        &t,
+                                        prefs.closed_lid && installed == Some(true),
+                                        !busy && installed.is_some(),
+                                    )),
+                            ),
+                    )
+                })
                 .child(rule_row(
                     &t,
                     false,
@@ -382,7 +418,7 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                     vec![
                         muted(
                             &t,
-                            "After quitting, a crash or an update; timed sessions keep their end time",
+                            "After a crash, an update or a Mac restart. Quitting Kestrel ends the session",
                         )
                         .into_any_element(),
                     ],

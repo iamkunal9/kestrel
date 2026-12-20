@@ -204,6 +204,16 @@ pub fn on_quit_flush(
     list.push((id, Rc::new(flush)));
 }
 
+/// Quit because the user asked to: modules drop state they would otherwise restore at
+/// the next launch, then the app quits (ADR-0066). Update relaunches and logouts quit
+/// through `App::quit` directly and keep that state.
+pub fn quit_by_user(cx: &mut App) {
+    for module in crate::ModuleRegistry::enabled(cx) {
+        module.quit_requested(cx);
+    }
+    cx.quit();
+}
+
 /// Start every registered flush; the future completes when all have. The shell awaits
 /// it from `on_app_quit` (GPUI bounds quit handlers by its shutdown timeout).
 pub fn flush_for_quit(cx: &mut App) -> impl std::future::Future<Output = ()> + use<> {

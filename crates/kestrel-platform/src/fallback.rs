@@ -194,3 +194,33 @@ pub mod update {
         unsupported()
     }
 }
+
+pub mod lid {
+    use crate::PlatformError;
+    use std::path::{Path, PathBuf};
+
+    fn unsupported<T>() -> Result<T, PlatformError> {
+        Err(PlatformError("closed-lid mode is macOS only".into()))
+    }
+    pub fn helper_installed() -> bool {
+        false
+    }
+    pub fn install_helper() -> Result<(), PlatformError> {
+        unsupported()
+    }
+    pub fn uninstall_helper() -> Result<(), PlatformError> {
+        unsupported()
+    }
+    pub fn set_sleep_disabled(_: bool) -> Result<(), PlatformError> {
+        unsupported()
+    }
+    pub fn sleep_disabled() -> bool {
+        false
+    }
+    pub fn lease_path() -> PathBuf {
+        PathBuf::new()
+    }
+    pub fn spawn_watchdog(_: &Path) -> Result<u32, PlatformError> {
+        unsupported()
+    }
+}

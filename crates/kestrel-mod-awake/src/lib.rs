@@ -6,6 +6,7 @@
 //! observers only while armed (plus a 10 s process scan only when CLI names are listed);
 //! a download session stats its file every 5 s only while it runs.
 
+mod lid;
 mod triggers;
 mod view;
 
@@ -234,6 +235,8 @@ pub struct AwakeSettings {
     /// Restore a manual session that was still running when Kestrel quit, crashed or
     /// relaunched for an update (ADR-0065).
     pub resume_after_restart: bool,
+    /// Keep a MacBook awake with the lid closed (`pmset disablesleep`, ADR-0066).
+    pub closed_lid: bool,
     /// The running manual session, kept so it can be restored at launch.
     pub active: Option<SavedSession>,
 }
@@ -273,6 +276,7 @@ impl Default for AwakeSettings {
                 "com.docker.docker".into(),
             ],
             resume_after_restart: true,
+            closed_lid: false,
             active: None,
         }
     }
@@ -313,6 +317,28 @@ fn save_active(active: Option<SavedSession>, cx: &mut App) {
     update_settings(cx, |all| all.set_module(ID, &s));
 }
 
+pub(crate) fn set_notice(text: String, cx: &mut App) {
+    cx.default_global::<AwakeState>().notice = Some(text);
+    cx.refresh_windows();
+}
+
+/// Turn closed-lid mode on or off; a running session restarts with the same reason and
+/// end time so the change applies at once.
+pub(crate) fn set_closed_lid(on: bool, cx: &mut App) {
+    set_awake_settings(cx, |s| s.closed_lid = on);
+    let Some(st) = status(cx) else {
+        return;
+    };
+    let left = match st.ends_at {
+        None => None,
+        Some(t) => match t.duration_since(SystemTime::now()) {
+            Ok(d) => Some(d),
+            Err(_) => return,
+        },
+    };
+    begin(st.reason, left, cx);
+}
+
 /// Restore the session saved at quit, if the setting allows and it has not ended.
 fn resume_saved(cx: &mut App) {
     let prefs = awake_settings(cx);
@@ -348,6 +374,8 @@ struct Session {
     _tasks: Vec<Task<()>>,
     _battery: Option<PowerSourceWatch>,
     _wake: Option<kestrel_platform::WakeWatch>,
+    /// Closed-lid hold; dropping the session re-enables sleep.
+    _lid: Option<lid::Slot>,
 }
 
 struct AppTrigger {
@@ -450,6 +478,11 @@ fn begin(reason: Reason, duration: Option<Duration>, cx: &mut App) {
     if let Reason::Download(path) = &reason {
         tasks.push(watch_download(path.clone(), cx));
     }
+    let lid_slot = prefs.closed_lid.then(|| {
+        let (slot, lid_tasks) = lid::start(cx);
+        tasks.extend(lid_tasks);
+        slot
+    });
     let battery = prefs
         .battery_guard
         .then(|| battery_guard(prefs.battery_threshold, &mut tasks, cx))
@@ -477,6 +510,7 @@ fn begin(reason: Reason, duration: Option<Duration>, cx: &mut App) {
         _tasks: tasks,
         _battery: battery,
         _wake: wake,
+        _lid: lid_slot,
     });
     kestrel_platform::set_status_item_active(true);
     cx.refresh_windows();
@@ -764,6 +798,7 @@ pub fn refresh_battery(cx: &mut App) {
 /// The settings pane opened: refresh what it shows from the OS, off the main thread.
 pub(crate) fn pane_opened(cx: &mut App) {
     refresh_battery(cx);
+    lid::refresh(cx);
     warm_display_names(awake_settings(cx).watched_apps, cx);
 }
 
@@ -842,9 +877,16 @@ impl Module for AwakeModule {
     }
 
     fn activate(&self, cx: &mut App) {
+        lid::clean_up_stale();
         resume_saved(cx);
         sync_app_trigger(cx);
         refresh_battery(cx);
+    }
+
+    fn quit_requested(&self, cx: &mut App) {
+        // Quitting on purpose ends the session for good; crashes, update relaunches
+        // and logouts keep it for `resume_saved` (ADR-0066).
+        stop(cx);
     }
 
     fn suspend(&self, cx: &mut App) {

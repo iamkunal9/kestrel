@@ -1,0 +1,246 @@
+//! Closed-lid keep-awake (ADR-0066): `pmset -a disablesleep` through a narrow sudoers
+//! rule installed once with an admin prompt, plus a crash watchdog. All functions block
+//! (process spawns, an authorization dialog): call them off the main thread.
+
+use crate::PlatformError;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const RULE_PATH: &str = "/etc/sudoers.d/kestrel";
+const PMSET: &str = "/usr/bin/pmset";
+const SUDO: &str = "/usr/bin/sudo";
+
+fn user_name() -> Result<String, PlatformError> {
+    // SAFETY: getpwuid returns a pointer into static storage or null; we copy at once.
+    let name = unsafe {
+        let pw = libc::getpwuid(libc::getuid());
+        if pw.is_null() {
+            return Err(PlatformError("no user record".into()));
+        }
+        std::ffi::CStr::from_ptr((*pw).pw_name)
+            .to_string_lossy()
+            .into_owned()
+    };
+    valid_user(&name)
+        .then_some(name)
+        .ok_or_else(|| PlatformError("user name has unexpected characters".into()))
+}
+
+/// Only plain account names go into the sudoers line.
+fn valid_user(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !name.starts_with('-')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+pub fn rule_line(user: &str) -> String {
+    format!("{user} ALL=(root) NOPASSWD: {PMSET} -a disablesleep 1, {PMSET} -a disablesleep 0")
+}
+
+/// True if `sudo -n` may run our pmset command (rule installed and current).
+pub fn helper_installed() -> bool {
+    Command::new(SUDO)
+        .args(["-n", "-l", PMSET, "-a", "disablesleep", "1"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Run `script` as root via the standard macOS admin dialog. `args` reach the script as
+/// `$1…` (never spliced into its text).
+fn run_as_admin(script: &str, args: &[&str]) -> Result<(), PlatformError> {
+    // AppleScript builds `sh -c '<script>' kestrel '<arg1>' …` with `quoted form of`.
+    let mut osa = Command::new("/usr/bin/osascript");
+    osa.args([
+        "-e",
+        "on run argv",
+        "-e",
+        "set cmd to \"/bin/sh -c \" & quoted form of (item 1 of argv) & \" kestrel\"",
+        "-e",
+        "repeat with i from 2 to count of argv",
+        "-e",
+        "set cmd to cmd & \" \" & quoted form of (item i of argv)",
+        "-e",
+        "end repeat",
+        "-e",
+        "do shell script cmd with prompt \"Kestrel needs your permission to keep the Mac awake with the lid closed.\" with administrator privileges",
+        "-e",
+        "end run",
+        script,
+    ]);
+    osa.args(args);
+    let out = osa
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| PlatformError(format!("osascript: {e}")))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    let err = String::from_utf8_lossy(&out.stderr);
+    if err.contains("-128") {
+        return Err(PlatformError("Cancelled".into()));
+    }
+    Err(PlatformError(format!("admin step failed: {}", err.trim())))
+}
+
+/// Install the sudoers rule (one admin prompt). Root writes the rule text itself into a
+/// root-owned temp file, checks it with `visudo -c`, then moves it into place, so no
+/// user-writable file is ever installed.
+pub fn install_helper() -> Result<(), PlatformError> {
+    let rule = rule_line(&user_name()?);
+    let script = r#"set -e
+umask 077
+tmp=$(/usr/bin/mktemp /etc/sudoers.d/.kestrel.XXXXXX)
+trap '/bin/rm -f "$tmp"' EXIT
+/usr/bin/printf '%s\n' "$1" > "$tmp"
+/usr/sbin/chown root:wheel "$tmp"
+/bin/chmod 0440 "$tmp"
+/usr/sbin/visudo -cqf "$tmp"
+/bin/mv -f "$tmp" "$2"
+trap - EXIT"#;
+    run_as_admin(script, &[&rule, RULE_PATH])?;
+    if helper_installed() {
+        Ok(())
+    } else {
+        Err(PlatformError(
+            "the rule was installed but sudo does not accept it".into(),
+        ))
+    }
+}
+
+/// Remove the rule and make sure sleep is allowed again (one admin prompt).
+pub fn uninstall_helper() -> Result<(), PlatformError> {
+    run_as_admin(
+        r#"/bin/rm -f "$1"; /usr/bin/pmset -a disablesleep 0"#,
+        &[RULE_PATH],
+    )
+}
+
+/// `pmset -a disablesleep 1|0` through the rule.
+pub fn set_sleep_disabled(on: bool) -> Result<(), PlatformError> {
+    let out = Command::new(SUDO)
+        .args([
+            "-n",
+            PMSET,
+            "-a",
+            "disablesleep",
+            if on { "1" } else { "0" },
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| PlatformError(format!("sudo: {e}")))?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(PlatformError(format!(
+            "pmset failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )))
+    }
+}
+
+/// Current `SleepDisabled` flag from `pmset -g`.
+pub fn sleep_disabled() -> bool {
+    Command::new(PMSET)
+        .arg("-g")
+        .stdin(Stdio::null())
+        .output()
+        .map(|o| parse_sleep_disabled(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or(false)
+}
+
+pub fn parse_sleep_disabled(pmset_g: &str) -> bool {
+    pmset_g.lines().any(|l| {
+        let mut parts = l.split_whitespace();
+        parts.next() == Some("SleepDisabled") && parts.next() == Some("1")
+    })
+}
+
+/// Lease file: holds the pid of the Kestrel that set `disablesleep 1`.
+pub fn lease_path() -> PathBuf {
+    super::data_dir().join("lid-lease")
+}
+
+/// Detached watchdog: once this process exits, reset `disablesleep 0` unless a newer
+/// Kestrel (another live pid in the lease) has taken over. Returns its pid.
+pub fn spawn_watchdog(lease: &Path) -> Result<u32, PlatformError> {
+    let script = r#"pid=$1; lease=$2
+while /bin/kill -0 "$pid" 2>/dev/null; do /bin/sleep 1; done
+/bin/sleep 2
+owner=$(/bin/cat "$lease" 2>/dev/null)
+if [ -n "$owner" ] && [ "$owner" != "$pid" ] && /bin/kill -0 "$owner" 2>/dev/null; then exit 0; fi
+/usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0
+[ "$owner" = "$pid" ] && /bin/rm -f "$lease"
+exit 0"#;
+    Command::new("/bin/sh")
+        .arg("-c")
+        .arg(script)
+        .arg("kestrel-lid-watchdog")
+        .arg(std::process::id().to_string())
+        .arg(lease)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|c| c.id())
+        .map_err(|e| PlatformError(format!("watchdog: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn user_names_are_checked() {
+        assert!(valid_user("kunal"));
+        assert!(valid_user("first.last_2"));
+        assert!(!valid_user(""));
+        assert!(!valid_user("-x"));
+        assert!(!valid_user("a b"));
+        assert!(!valid_user("a\nALL ALL=(ALL) ALL"));
+        assert!(!valid_user("a,b"));
+    }
+
+    #[test]
+    fn rule_is_exactly_two_commands() {
+        assert_eq!(
+            rule_line("kunal"),
+            "kunal ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 1, /usr/bin/pmset -a disablesleep 0"
+        );
+    }
+
+    #[test]
+    fn parses_pmset_flag() {
+        assert!(parse_sleep_disabled(" SleepDisabled\t\t1\n sleep 1"));
+        assert!(!parse_sleep_disabled(" SleepDisabled\t\t0\n"));
+        assert!(!parse_sleep_disabled(
+            " sleep 1 (sleep prevented by powerd)\n"
+        ));
+    }
+
+    /// The sudoers line must pass visudo (no root needed for -c on a user file).
+    #[test]
+    fn rule_passes_visudo() {
+        let dir = std::env::temp_dir().join(format!("kestrel-visudo-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("rule");
+        std::fs::write(&f, format!("{}\n", rule_line("kunal"))).unwrap();
+        let out = Command::new("/usr/sbin/visudo")
+            .arg("-cf")
+            .arg(&f)
+            .output()
+            .unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("parsed OK"),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

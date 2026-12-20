@@ -18,7 +18,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("cmd-q", Quit, Some(PREDICATE)),
         KeyBinding::new("cmd-,", OpenSettings, Some(PREDICATE)),
     ]);
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| kestrel_module_api::shell::quit_by_user(cx));
     cx.on_action(|_: &OpenSettings, cx| {
         popover::close(cx);
         settings_window::open(None, cx);

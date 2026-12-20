@@ -9,7 +9,7 @@ Kestrel is a working name and the app is pre-release.
 - **Clipboard history.** Searchable history of text, links, images and files, with pins, per-app ignore list and tracking-parameter cleanup for URLs. Quick paste panel on ⌘⇧V. History is encrypted on disk and kept for 7 days by default. Password-manager ("concealed") clips stay in RAM for 60 s only, or are never recorded.
 - **Screenshots.** Full-screen and area capture, an annotator (arrow, box, redact, crop), pinned floating shots, and text / QR recognition with Apple Vision on this Mac. Detected API keys, access tokens and e-mail addresses can be blurred automatically (best effort; check before sharing).
 - **Voice dictation.** Hold fn (Globe) to dictate and release to paste at the cursor, or toggle with a shortcut. Engines: Apple's on-device speech recognition (default), an optional local whisper.cpp engine (build feature `whisper`), or any OpenAI-compatible cloud transcription API with your own key.
-- **Keep awake.** Keep the Mac or the display awake for a set time, indefinitely, while an app runs or while a file downloads, with an optional stop at low battery.
+- **Keep awake.** Keep the Mac or the display awake for a set time, indefinitely, while an app runs or while a file downloads, with an optional stop at low battery. Optional closed-lid mode (one-time admin password; ADR-0066). A running session resumes after a crash, update or restart; quitting Kestrel ends it.
 - **Command deck.** A popover from the menu-bar icon with a card per module, a unified search (⌘K) and a recent-activity feed. Right-click the icon for Settings, Launch at Login and Quit.
 - **Signed updates.** Checks for a new release about once a day and offers "Install & Relaunch". Every update must carry the project's signature and the same code signature as the installed app, or it is refused (ADR-0064).
 
@@ -88,8 +88,9 @@ All global shortcuts can be changed or disabled in Settings › General › Glob
 
 1. Quit Kestrel (right-click the menu-bar icon › Quit Kestrel). If you turned on Launch at Login, turn it off first.
 2. If Kestrel changed the Globe (fn) key to "Do Nothing", restore it with Settings › Voice › "Restore …", or in System Settings › Keyboard › "Press 🌐 key to".
-3. Delete `Kestrel.app`.
-4. Remove its data, logs and Keychain items:
+3. If you turned on closed-lid mode, click Settings › Keep Awake › Remove first (or run `sudo rm /etc/sudoers.d/kestrel && sudo pmset -a disablesleep 0`).
+4. Delete `Kestrel.app`.
+5. Remove its data, logs and Keychain items:
 
    ```sh
    rm -rf ~/Library/Application\ Support/Kestrel ~/Library/Logs/Kestrel
@@ -97,7 +98,7 @@ All global shortcuts can be changed or disabled in Settings › General › Glob
    security delete-generic-password -s dev.kestrel.voice     # only if you saved a cloud API key
    ```
 
-5. Reset the privacy permissions:
+6. Reset the privacy permissions:
 
    ```sh
    for s in Accessibility ListenEvent Microphone SpeechRecognition ScreenCapture; do

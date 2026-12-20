@@ -1,6 +1,6 @@
 # 0017. Keep Awake via IOPMAssertion FFI, IOPS battery events, NSWorkspace app triggers; no closed-lid mode in v1
 
-- **Status:** Accepted (trigger details refined by 0038)
+- **Status:** Accepted (trigger details refined by 0038; closed-lid deferral superseded by 0066)
 - **Date:** 2026-12-19
 
 ## Context

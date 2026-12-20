@@ -57,7 +57,7 @@ pub fn handle(tag: u32, cx: &mut App) {
             crate::update::check(true, cx);
             crate::settings_window::open(Some("general"), cx);
         }
-        QUIT => cx.quit(),
+        QUIT => kestrel_module_api::shell::quit_by_user(cx),
         _ => {}
     }
 }

@@ -232,7 +232,7 @@ impl Popover {
                     .child(
                         icon_button(t, "quit-app", "power")
                             .tooltip(kestrel_ui::components::tooltip("Quit Kestrel  ⌘Q"))
-                            .on_click(|_, _, cx| cx.quit()),
+                            .on_click(|_, _, cx| kestrel_module_api::shell::quit_by_user(cx)),
                     ),
             )
     }

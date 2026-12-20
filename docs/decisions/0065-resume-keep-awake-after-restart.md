@@ -1,6 +1,6 @@
 # 0065. Resume a manual Keep Awake session after Kestrel restarts
 
-- **Status:** Accepted
+- **Status:** Accepted (quitting on purpose no longer resumes: 0066)
 - **Date:** 2026-12-20
 
 ## Context

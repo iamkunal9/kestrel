@@ -8,6 +8,7 @@ pub mod http;
 pub(crate) mod imageio;
 pub mod input;
 pub mod instance;
+pub mod lid;
 pub mod login;
 mod metrics;
 pub mod overlay;
