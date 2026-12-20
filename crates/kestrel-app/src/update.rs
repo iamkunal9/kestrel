@@ -156,6 +156,7 @@ fn get(url: &str, timeout: Duration) -> Result<Vec<u8>, String> {
             headers: vec![("Accept".into(), "application/octet-stream".into())],
             body: Vec::new(),
             timeout,
+            follow_redirects: true, // releases/latest/download redirects to the CDN
         },
         None,
         None,
@@ -312,6 +313,7 @@ fn download(m: &Manifest, to: &Path) -> Result<(), String> {
             headers: Vec::new(),
             body: Vec::new(),
             timeout: Duration::from_secs(30),
+            follow_redirects: true,
         },
         Duration::from_secs(30),
         None,

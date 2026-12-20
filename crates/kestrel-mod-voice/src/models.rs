@@ -162,6 +162,7 @@ impl Transport for Net {
             headers: vec![("Range".into(), format!("bytes={start}-{end}"))],
             body: Vec::new(),
             timeout: IDLE,
+            follow_redirects: true,
         };
         voice::http_stream(&req, IDLE, Some(cancel), on_data).map_err(|e| e.to_string())
     }
@@ -354,6 +355,7 @@ mod tests {
             headers: vec![("Range".into(), "bytes=0-999999".into())],
             body: Vec::new(),
             timeout: Duration::from_secs(60),
+            follow_redirects: true,
         };
         let first = voice::http_send(&req, None, None).unwrap();
         assert_eq!(first.status, 206);

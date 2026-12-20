@@ -69,6 +69,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0067](0067-display-off-with-lid-closed.md) | Turn the display off while the lid is closed in closed-lid mode | Accepted | 2026-12-20 |
 | [0068](0068-local-speech-engine-tstt.md) | Local speech engine: vendored tstt (Parakeet, Cohere Nano) replaces whisper-rs | Accepted | 2026-12-20 |
 | [0069](0069-release-workflow-on-tags.md) | Releases built and signed by a tag-triggered GitHub workflow; push CI is lint/test/licences only | Accepted | 2026-12-20 |
+| [0070](0070-no-redirects-for-secrets-and-pid-start-leases.md) | Security hardening: no redirects for cloud dictation; closed-lid lease names one process (pid + start time) | Accepted | 2026-12-21 |
 
 ## Known decisions without an ADR yet
 - Settled on 2026-12-19 with the user's "use the recommended defaults": cloud voice provider (ADR-0032), clipboard persistence default (ADR-0024), Globe-key onboarding (ADR-0033), product name (ADR-0007).

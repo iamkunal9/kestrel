@@ -25,7 +25,7 @@ impl Hold {
         if let Some(dir) = lease.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        std::fs::write(&lease, std::process::id().to_string()).map_err(|e| e.to_string())?;
+        std::fs::write(&lease, lid::lease_text()).map_err(|e| e.to_string())?;
         lid::set_sleep_disabled(true).map_err(|e| e.0)?;
         let watchdog = lid::spawn_watchdog(&lease)
             .map_err(|e| log::warn!("closed lid: {e}"))
@@ -134,11 +134,10 @@ pub(crate) fn clean_up_stale() {
     let Ok(text) = std::fs::read_to_string(&lease) else {
         return;
     };
-    let pid: i32 = text.trim().parse().unwrap_or(0);
-    // SAFETY: signal 0 only checks that the pid exists.
-    let alive = pid > 0 && pid as u32 != std::process::id() && unsafe { libc_kill(pid, 0) } == 0;
-    if alive {
-        return;
+    // Same pid *and* start time: after a crash and reboot the old pid often belongs to an
+    // unrelated process, which must not keep sleep disabled (ADR-0070).
+    if lid::lease_owner(&text).is_some_and(|pid| pid != std::process::id()) {
+        return; // another running Kestrel holds it
     }
     if lid::sleep_disabled() && lid::set_sleep_disabled(false).is_ok() {
         log::info!("closed lid: reset a setting left by an earlier run");

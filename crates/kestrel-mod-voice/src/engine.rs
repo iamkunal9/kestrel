@@ -182,6 +182,8 @@ impl Session for CloudSession {
             ],
             body,
             timeout: Duration::from_secs(60),
+            // Never re-send the key to wherever a redirect points (ADR-0070).
+            follow_redirects: false,
         };
         let resp = voice::http_send(&req, None, None).map_err(|e| e.to_string())?;
         crate::cloud::parse_response(resp.status, &resp.body)

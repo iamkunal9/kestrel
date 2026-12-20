@@ -166,13 +166,43 @@ pub fn lease_path() -> PathBuf {
     super::data_dir().join("lid-lease")
 }
 
+/// Start time of a live process in microseconds since the epoch; `None` if it is gone.
+/// Together with the pid it names one process: pids are reused (and restart from low
+/// numbers after a reboot), start times are not.
+fn process_start(pid: u32) -> Option<u64> {
+    let pid = i32::try_from(pid).ok().filter(|p| *p > 0)?;
+    // SAFETY: proc_pidinfo writes at most `size` bytes into a zeroed plain-data struct
+    // and returns how many it wrote.
+    unsafe {
+        let mut info: libc::proc_bsdinfo = std::mem::zeroed();
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+        let n = libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size);
+        (n == size).then(|| info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+    }
+}
+
+/// Lease contents for this process: "<pid> <start µs>" (ADR-0070).
+pub fn lease_text() -> String {
+    let pid = std::process::id();
+    format!("{pid} {}", process_start(pid).unwrap_or(0))
+}
+
+/// The pid in `text` if that exact process (same pid and start time) is still running.
+/// Old pid-only leases, garbage and reused pids all count as dead.
+pub fn lease_owner(text: &str) -> Option<u32> {
+    let mut parts = text.split_whitespace();
+    let pid: u32 = parts.next()?.parse().ok()?;
+    let start: u64 = parts.next()?.parse().ok()?;
+    (start != 0 && process_start(pid) == Some(start)).then_some(pid)
+}
+
 /// Detached watchdog: once this process exits, reset `disablesleep 0` unless a newer
 /// Kestrel (another live pid in the lease) has taken over. Returns its pid.
 pub fn spawn_watchdog(lease: &Path) -> Result<u32, PlatformError> {
     let script = r#"pid=$1; lease=$2
 while /bin/kill -0 "$pid" 2>/dev/null; do /bin/sleep 1; done
 /bin/sleep 2
-owner=$(/bin/cat "$lease" 2>/dev/null)
+owner=$(/bin/cat "$lease" 2>/dev/null); owner=${owner%% *}
 if [ -n "$owner" ] && [ "$owner" != "$pid" ] && /bin/kill -0 "$owner" 2>/dev/null; then exit 0; fi
 /usr/bin/sudo -n /usr/bin/pmset -a disablesleep 0
 [ "$owner" = "$pid" ] && /bin/rm -f "$lease"
@@ -422,5 +452,18 @@ mod tests {
         let _ = external_display_active();
         let (tx, _rx) = async_channel::unbounded();
         drop(LidWatch::start(tx).expect("lid watch"));
+    }
+
+    #[test]
+    fn lease_names_one_process() {
+        let me = std::process::id();
+        assert_eq!(lease_owner(&lease_text()), Some(me));
+        // Same pid, different start time: a reused pid is not the owner.
+        let start = process_start(me).unwrap();
+        assert_eq!(lease_owner(&format!("{me} {}", start + 1)), None);
+        // Old pid-only format, garbage, and a pid that does not exist.
+        assert_eq!(lease_owner(&me.to_string()), None);
+        assert_eq!(lease_owner("not a lease"), None);
+        assert_eq!(lease_owner(&format!("{} {start}", i32::MAX)), None);
     }
 }

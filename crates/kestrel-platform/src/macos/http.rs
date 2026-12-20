@@ -48,8 +48,18 @@ pub fn send(
         // Ephemeral, not the shared session: no cookies, URL cache or credential storage
         // persist the request (an API key, recorded audio) to disk (ADR-0059).
         let config: Retained<AnyObject> = msg_send![config_cls, ephemeralSessionConfiguration];
-        let session: Retained<AnyObject> =
-            msg_send![session_cls, sessionWithConfiguration: &*config];
+        let session: Retained<AnyObject> = if req.follow_redirects {
+            msg_send![session_cls, sessionWithConfiguration: &*config]
+        } else {
+            // Task delegate methods such as redirection still reach the session
+            // delegate when the task uses a completion handler. The session retains the
+            // delegate until it is invalidated.
+            let delegate: Retained<NoRedirectDelegate> =
+                msg_send![NoRedirectDelegate::alloc(), init];
+            let nil: *const AnyObject = std::ptr::null();
+            msg_send![session_cls, sessionWithConfiguration: &*config,
+                delegate: &*delegate, delegateQueue: nil]
+        };
         let block = RcBlock::new(
             move |data: *mut NSData, resp: *mut AnyObject, error: *mut NSError| {
                 let outcome = if let Some(e) = error.as_ref() {
@@ -121,6 +131,36 @@ fn NSHTTPURLResponse() -> &'static AnyClass {
     AnyClass::get(c"NSHTTPURLResponse").unwrap_or(NSData::class())
 }
 
+// ------------------------------------------------------------------ redirects (ADR-0070)
+
+/// Answer `willPerformHTTPRedirection` with nil: the 3xx response is delivered as is and
+/// no request (or header such as `Authorization`) is sent to the new location.
+fn refuse_redirect(handler: &block2::DynBlock<dyn Fn(*mut AnyObject)>) {
+    handler.call((std::ptr::null_mut(),));
+}
+
+define_class!(
+    // SAFETY: NSObject subclass with no ivars and no overridden NSObject behaviour.
+    #[unsafe(super = NSObject)]
+    struct NoRedirectDelegate;
+
+    unsafe impl NSObjectProtocol for NoRedirectDelegate {}
+
+    impl NoRedirectDelegate {
+        #[unsafe(method(URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:))]
+        fn will_redirect(
+            &self,
+            _session: &AnyObject,
+            _task: &AnyObject,
+            _response: &AnyObject,
+            _request: &AnyObject,
+            handler: &block2::DynBlock<dyn Fn(*mut AnyObject)>,
+        ) {
+            refuse_redirect(handler);
+        }
+    }
+);
+
 // ------------------------------------------------------------------ streaming (ADR-0042)
 
 enum StreamEvent {
@@ -132,6 +172,7 @@ struct StreamIvars {
     /// Bounded: a slow disk blocks the delegate queue (and so the socket) instead of
     /// buffering a whole model in RAM (ADR-0050).
     tx: mpsc::SyncSender<StreamEvent>,
+    follow_redirects: bool,
 }
 
 /// Pieces in flight between the delegate queue and the reader (~16–64 KB each).
@@ -169,6 +210,22 @@ define_class!(
                 .send(StreamEvent::Data(task_status(task), data.to_vec()));
         }
 
+        #[unsafe(method(URLSession:task:willPerformHTTPRedirection:newRequest:completionHandler:))]
+        fn will_redirect(
+            &self,
+            _session: &AnyObject,
+            _task: &AnyObject,
+            _response: &AnyObject,
+            request: &AnyObject,
+            handler: &block2::DynBlock<dyn Fn(*mut AnyObject)>,
+        ) {
+            if self.ivars().follow_redirects {
+                handler.call((request as *const AnyObject as *mut AnyObject,));
+            } else {
+                refuse_redirect(handler);
+            }
+        }
+
         #[unsafe(method(URLSession:task:didCompleteWithError:))]
         fn did_complete(&self, _session: &AnyObject, task: &AnyObject, error: Option<&NSError>) {
             let err = error.map(|e| e.localizedDescription().to_string());
@@ -198,7 +255,10 @@ pub fn stream(
         return Err(fail("NSURLSession unavailable".into()));
     };
     let (tx, rx) = mpsc::sync_channel::<StreamEvent>(STREAM_QUEUE);
-    let delegate = StreamDelegate::alloc().set_ivars(StreamIvars { tx });
+    let delegate = StreamDelegate::alloc().set_ivars(StreamIvars {
+        tx,
+        follow_redirects: req.follow_redirects,
+    });
     // SAFETY: plain NSObject init on a freshly allocated instance.
     let delegate: Retained<StreamDelegate> = unsafe { msg_send![super(delegate), init] };
     // SAFETY: documented Foundation API on freshly created objects. The session retains
@@ -271,5 +331,73 @@ pub fn stream(
                 format!("no data for {} s", idle.as_secs())
             }));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{Arc, Mutex};
+
+    /// Serves one canned response per connection; records each request's head.
+    fn server(reply: impl Fn() -> String + Send + 'static) -> (u16, Arc<Mutex<Vec<String>>>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for conn in l.incoming().flatten() {
+                let mut conn = conn;
+                let mut buf = [0u8; 8192];
+                let n = conn.read(&mut buf).unwrap_or(0);
+                log.lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&buf[..n]).into_owned());
+                let _ = conn.write_all(reply().as_bytes());
+            }
+        });
+        (port, seen)
+    }
+
+    fn request(port: u16, follow_redirects: bool) -> HttpRequest {
+        HttpRequest {
+            method: "POST",
+            url: format!("http://127.0.0.1:{port}/v1/audio/transcriptions"),
+            headers: vec![("Authorization".into(), "Bearer secret-key".into())],
+            body: b"audio".to_vec(),
+            timeout: Duration::from_secs(10),
+            follow_redirects,
+        }
+    }
+
+    /// ADR-0070: a request that must not follow redirects gets the 3xx back, and the
+    /// redirect target never sees it (nor its Authorization header).
+    #[test]
+    fn redirects_are_refused_unless_allowed() {
+        let ok =
+            || "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_owned();
+        let (target, target_seen) = server(ok);
+        let (origin, _) = server(move || {
+            format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://localhost:{target}/steal\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+        });
+
+        let refused = send(&request(origin, false), None, None).unwrap();
+        assert_eq!(refused.status, 307);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            target_seen.lock().unwrap().is_empty(),
+            "redirect target was contacted"
+        );
+
+        let followed = send(&request(origin, true), None, None).unwrap();
+        assert_eq!(
+            (followed.status, followed.body.as_slice()),
+            (200, &b"ok"[..])
+        );
+        assert_eq!(target_seen.lock().unwrap().len(), 1);
     }
 }

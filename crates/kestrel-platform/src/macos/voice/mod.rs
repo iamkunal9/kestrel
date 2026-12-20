@@ -66,6 +66,7 @@ mod tests {
             headers: vec![("Range".into(), "bytes=0-299999".into())],
             body: Vec::new(),
             timeout: std::time::Duration::from_secs(30),
+            follow_redirects: true,
         };
         let (mut total, mut pieces) = (0, 0);
         let status = http_stream(
@@ -103,6 +104,7 @@ mod tests {
             headers: vec![("Range".into(), "bytes=0-99".into())],
             body: Vec::new(),
             timeout: std::time::Duration::from_secs(30),
+            follow_redirects: true,
         };
         let resp = http_send(&req, None, None).unwrap();
         assert_eq!(resp.status, 206);

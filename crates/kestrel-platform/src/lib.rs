@@ -554,6 +554,11 @@ pub mod net {
         pub headers: Vec<(String, String)>,
         pub body: Vec<u8>,
         pub timeout: Duration,
+        /// Follow 3xx redirects. Off for requests carrying a secret (cloud dictation's
+        /// API key): a redirect would re-send it to another host, and a 3xx then comes
+        /// back as the response instead (ADR-0059, ADR-0070). GitHub release downloads
+        /// need it on.
+        pub follow_redirects: bool,
     }
 
     pub struct HttpResponse {
@@ -706,6 +711,14 @@ pub mod lid {
     }
     pub fn lease_path() -> PathBuf {
         imp::lid::lease_path()
+    }
+    /// What to write into the lease: this process's pid and start time (ADR-0070).
+    pub fn lease_text() -> String {
+        imp::lid::lease_text()
+    }
+    /// The lease's pid if that exact process is still running (pid reuse counts as dead).
+    pub fn lease_owner(text: &str) -> Option<u32> {
+        imp::lid::lease_owner(text)
     }
     /// Resets `disablesleep 0` after this process exits unless a newer Kestrel holds the
     /// lease. Returns the watchdog's pid.

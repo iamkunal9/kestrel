@@ -220,6 +220,12 @@ pub mod lid {
     pub fn lease_path() -> PathBuf {
         PathBuf::new()
     }
+    pub fn lease_text() -> String {
+        String::new()
+    }
+    pub fn lease_owner(_: &str) -> Option<u32> {
+        None
+    }
     pub fn spawn_watchdog(_: &Path) -> Result<u32, PlatformError> {
         unsupported()
     }
