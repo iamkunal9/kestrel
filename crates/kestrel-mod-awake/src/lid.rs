@@ -43,8 +43,10 @@ impl Drop for Hold {
         }
         let _ = std::fs::remove_file(lid::lease_path());
         if let Some(pid) = self.watchdog {
+            // SIGKILL, not SIGTERM: the shell inherits Kestrel's ignored SIGTERM, and
+            // `sh` cannot reset a signal that was ignored on entry (POSIX).
             // SAFETY: plain signal to our own child; harmless if it already exited.
-            unsafe { libc_kill(pid as i32, 15) };
+            unsafe { libc_kill(pid as i32, 9) };
         }
         log::info!("closed lid: sleep re-enabled");
     }
