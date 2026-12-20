@@ -83,9 +83,24 @@ pub struct LauncherSettings {
     /// User exclusions: folder names (skipped wherever they appear) or paths (absolute
     /// or `~/…`, the folder and everything below it).
     pub exclusions: Vec<String>,
+    /// The user answered the in-launcher "search your Desktop, Documents and Downloads?"
+    /// hint ("Not now"); it is not shown again.
+    pub folder_hint_dismissed: bool,
 }
 
+/// The folders the in-launcher hint offers: where most people look for files.
+pub const COMMON: [Protected; 3] = [
+    Protected::Desktop,
+    Protected::Documents,
+    Protected::Downloads,
+];
+
 impl LauncherSettings {
+    /// Show the hint: none of the common folders is searched and it was not dismissed.
+    pub fn wants_folder_hint(&self) -> bool {
+        !self.folder_hint_dismissed && COMMON.iter().all(|p| !self.includes(*p))
+    }
+
     pub fn includes(&self, p: Protected) -> bool {
         self.protected.contains(&p)
     }
@@ -257,7 +272,9 @@ mod tests {
     fn turning_a_folder_on_indexes_it_and_changes_the_hash() {
         let off = LauncherSettings::default();
         let mut on = off.clone();
+        assert!(on.wants_folder_hint());
         on.set(Protected::Desktop, true);
+        assert!(!on.wants_folder_hint());
         on.set(Protected::IcloudDrive, true);
         assert!(on.includes(Protected::Desktop));
         let cfg = on.index_config(&home());

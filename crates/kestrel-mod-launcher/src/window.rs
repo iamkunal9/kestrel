@@ -9,15 +9,16 @@ use crate::results::{self, CAPS, Filter, Row, Section};
 use crate::service::{self, IndexState, SearchOutput};
 use crate::{HitKind, ID};
 use gpui::{
-    AnyView, App, AppContext, Bounds, Context, DisplayId, FocusHandle, Focusable, Global,
-    InteractiveElement, IntoElement, KeyDownEvent, ObjectFit, ParentElement, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, StyledImage, Task, Window,
+    AnyView, App, AppContext, Bounds, ClipboardItem, Context, DisplayId, FocusHandle, Focusable,
+    Global, InteractiveElement, IntoElement, KeyDownEvent, ObjectFit, ParentElement, Render,
+    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, StyledImage, Task, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, img,
     point, prelude::FluentBuilder, px, size,
 };
 use kestrel_core::PreparedQuery;
 use kestrel_module_api::{Command, shell};
-use kestrel_ui::components::{icon, keycap, muted};
+use kestrel_ui::components::{ButtonKind, button, icon, keycap, muted};
+use kestrel_ui::line_edit::{Edit, LineEdit, selection_color};
 use kestrel_ui::theme::{HAIRLINE, launcher as tokens, radius, space};
 use kestrel_ui::{Theme, Typography};
 use std::collections::HashSet;
@@ -127,6 +128,8 @@ pub fn open(cx: &mut App) {
 pub struct Launcher {
     focus: FocusHandle,
     query: String,
+    /// Cursor and selection of the search field; `query` mirrors its text.
+    edit: LineEdit,
     filter: Filter,
     /// Index among the selectable rows.
     selected: usize,
@@ -174,6 +177,7 @@ impl Launcher {
         };
         let mut this = Self {
             focus,
+            edit: LineEdit::new(query.clone()),
             query,
             filter: Filter::All,
             selected: 0,
@@ -254,6 +258,9 @@ impl Launcher {
     }
 
     fn set_query(&mut self, query: String, cx: &mut Context<Self>) {
+        if self.edit.text() != query {
+            self.edit.set_text(query.clone());
+        }
         if query != self.query {
             self.query = query;
             self.selected = 0;
@@ -336,28 +343,23 @@ impl Launcher {
             }
             // ⌘K: actions menu, reserved (not built yet).
             "k" if m.platform => {}
-            "backspace" if m.platform || m.alt => self.set_query(String::new(), cx),
-            "backspace" => {
-                let mut q = self.query.clone();
-                q.pop();
-                self.set_query(q, cx);
-            }
-            "v" if m.platform => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                    let mut q = self.query.clone();
-                    q.extend(text.chars().filter(|c| !c.is_control()));
-                    self.set_query(q, cx);
+            // ⌘W, ⌘Q, ⌘, reach the window_keys bindings; editing keys go to the field.
+            key => {
+                let edit = self.edit.handle(key, k.key_char.as_deref(), m.into(), || {
+                    cx.read_from_clipboard().and_then(|c| c.text())
+                });
+                match edit {
+                    Edit::Unhandled => return,
+                    Edit::Copy(t) => cx.write_to_clipboard(ClipboardItem::new_string(t)),
+                    Edit::Cut(t) => {
+                        cx.write_to_clipboard(ClipboardItem::new_string(t));
+                        self.set_query(self.edit.text().to_owned(), cx);
+                    }
+                    Edit::Changed => self.set_query(self.edit.text().to_owned(), cx),
+                    Edit::Moved => {}
                 }
+                cx.notify();
             }
-            // ⌘W, ⌘Q, ⌘, reach the window_keys bindings.
-            _ if m.platform || m.control => return,
-            _ => match &k.key_char {
-                Some(ch) if !ch.chars().any(char::is_control) => {
-                    let q = format!("{}{ch}", self.query);
-                    self.set_query(q, cx);
-                }
-                _ => return,
-            },
         }
         cx.stop_propagation();
     }
@@ -405,18 +407,19 @@ impl Launcher {
                             .items_center()
                             .overflow_hidden()
                             .t_body_md()
-                            .when(!empty, |d| {
-                                d.text_color(c.on_surface).child(self.query.clone())
-                            })
                             // Static caret: no blink timer, so an idle open window costs no
                             // frames.
-                            .when(focused, |d| {
-                                d.child(
-                                    div()
-                                        .flex_none()
-                                        .w(tokens::CARET_W)
-                                        .h(tokens::CARET_H)
-                                        .bg(c.primary),
+                            .when(!empty || focused, |d| {
+                                d.text_color(c.on_surface).child(
+                                    self.edit.view(
+                                        focused,
+                                        selection_color(c.accent),
+                                        div()
+                                            .flex_none()
+                                            .w(tokens::CARET_W)
+                                            .h(tokens::CARET_H)
+                                            .bg(c.primary),
+                                    ),
                                 )
                             })
                             .when(empty, |d| {
@@ -671,6 +674,59 @@ impl Launcher {
     }
 }
 
+/// "Desktop, Documents and Downloads aren't searched yet" with a button that turns them on.
+/// They are off by default so the launcher never triggers permission prompts by itself;
+/// clicking here is when macOS asks (ADR-0073).
+fn folder_hint(t: &Theme, cx: &App) -> Option<impl IntoElement + use<>> {
+    if !crate::launcher_settings(cx).wants_folder_hint() {
+        return None;
+    }
+    let c = t.colors;
+    Some(
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(space::MD)
+            .px(space::LG)
+            .py(space::SM)
+            .bg(c.surface_container)
+            .border_t(HAIRLINE)
+            .border_color(c.outline_variant)
+            .child(muted(
+                t,
+                "Desktop, Documents and Downloads aren't searched yet.",
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(space::SM)
+                    .child(
+                        button(
+                            t,
+                            "launcher-folders-later",
+                            "Not now",
+                            ButtonKind::Secondary,
+                        )
+                        .on_click(|_, _, cx| {
+                            crate::set_launcher_settings(cx, |s| s.folder_hint_dismissed = true)
+                        }),
+                    )
+                    .child(
+                        button(t, "launcher-folders-on", "Search them", ButtonKind::Primary)
+                            .on_click(|_, _, cx| {
+                                crate::set_launcher_settings(cx, |s| {
+                                    for p in crate::config::COMMON {
+                                        s.set(p, true);
+                                    }
+                                })
+                            }),
+                    ),
+            ),
+    )
+}
+
 /// The window is going away: forget its handle and start the idle-trim timer.
 fn forget(window: &Window, cx: &mut App) {
     let state = cx.default_global::<WindowState>();
@@ -838,6 +894,7 @@ impl Render for Launcher {
             .child(search)
             .child(chips)
             .child(list)
+            .children(folder_hint(&t, cx))
             .child(self.footer(&t))
     }
 }

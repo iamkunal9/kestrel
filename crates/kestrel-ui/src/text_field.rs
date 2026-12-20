@@ -1,7 +1,8 @@
-//! Minimal single-line text input: type, Backspace (⌥/⌘ clears), ⌘V paste, Enter or
-//! focus loss commits, Esc blurs. No selection, cursor movement or IME — enough for
-//! settings fields like a URL, a model name or an API key. Masked mode shows bullets.
+//! Single-line text input for settings fields (a URL, a model name, an API key): the
+//! standard editing keys from [`LineEdit`] (⌘A, ⌘C/⌘X/⌘V, arrows, ⌥/⌘ ⌫), Enter or
+//! focus loss commits, Esc blurs. No IME. Masked mode shows bullets and refuses ⌘C/⌘X.
 
+use crate::line_edit::{Edit, LineEdit, selection_color};
 use crate::theme::{HAIRLINE, radius, space};
 use crate::{Theme, Typography};
 use gpui::{
@@ -15,7 +16,7 @@ type CommitFn = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 pub struct TextField {
     focus: FocusHandle,
-    text: String,
+    edit: LineEdit,
     committed: String,
     placeholder: SharedString,
     masked: bool,
@@ -38,7 +39,7 @@ impl TextField {
         Self {
             focus,
             committed: text.clone(),
-            text,
+            edit: LineEdit::new(text),
             placeholder: placeholder.into(),
             masked: false,
             on_commit: None,
@@ -59,22 +60,22 @@ impl TextField {
     }
 
     pub fn text(&self) -> &str {
-        &self.text
+        self.edit.text()
     }
 
     pub fn set_text(&mut self, text: impl Into<String>, cx: &mut Context<Self>) {
-        self.text = text.into();
-        self.committed = self.text.clone();
+        self.edit.set_text(text);
+        self.committed = self.edit.text().to_owned();
         cx.notify();
     }
 
     fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.text == self.committed {
+        if self.edit.text() == self.committed {
             return;
         }
-        self.committed = self.text.clone();
+        self.committed = self.edit.text().to_owned();
         if let Some(f) = self.on_commit.clone() {
-            let text = self.text.clone();
+            let text = self.committed.clone();
             // Run outside this entity's update so the callback may update it again.
             window.defer(cx, move |window, cx| f(&text, window, cx));
         }
@@ -89,20 +90,19 @@ impl TextField {
                 window.blur(cx);
             }
             "escape" => window.blur(cx),
-            "backspace" if m.platform || m.alt => self.text.clear(),
-            "backspace" => {
-                self.text.pop();
-            }
-            "v" if m.platform => {
-                if let Some(t) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                    self.text.extend(t.chars().filter(|c| !c.is_control()));
+            // A secret field never hands its value to the clipboard.
+            "c" | "x" if m.platform && self.masked => {}
+            key => {
+                match self.edit.handle(key, k.key_char.as_deref(), m.into(), || {
+                    cx.read_from_clipboard().and_then(|c| c.text())
+                }) {
+                    Edit::Unhandled => return,
+                    Edit::Copy(t) | Edit::Cut(t) => {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(t))
+                    }
+                    Edit::Changed | Edit::Moved => {}
                 }
             }
-            _ if m.platform || m.control => return,
-            _ => match &k.key_char {
-                Some(ch) if !ch.chars().any(char::is_control) => self.text.push_str(ch),
-                _ => return,
-            },
         }
         cx.stop_propagation();
         cx.notify();
@@ -120,11 +120,14 @@ impl Render for TextField {
         let t = Theme::get(cx);
         let c = t.colors;
         let focused = self.focus.is_focused(window);
-        let empty = self.text.is_empty();
+        let empty = self.edit.is_empty();
+        let caret = div().flex_none().w(px(1.5)).h(px(14.)).bg(c.primary);
         let shown = if self.masked {
-            "•".repeat(self.text.chars().count())
+            self.edit
+                .masked()
+                .view(focused, selection_color(c.accent), caret)
         } else {
-            self.text.clone()
+            self.edit.view(focused, selection_color(c.accent), caret)
         };
         let focus = self.focus.clone();
         div()
@@ -150,10 +153,10 @@ impl Render for TextField {
             .cursor_text()
             .t_mono_sm()
             .overflow_hidden()
-            .when(!empty, |d| d.text_color(c.on_surface).child(shown))
-            // Static caret: no blink timer, so an open settings window costs no frames.
-            .when(focused, |d| {
-                d.child(div().flex_none().w(px(1.5)).h(px(14.)).bg(c.primary))
+            // Static caret (inside `shown`): no blink timer, so an open settings window
+            // costs no frames.
+            .when(!empty || focused, |d| {
+                d.text_color(c.on_surface).child(shown)
             })
             .when(empty, |d| {
                 d.child(

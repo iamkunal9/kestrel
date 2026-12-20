@@ -10,8 +10,8 @@
 use crate::commands;
 use crate::telemetry::{TelemetryFormat, TelemetryModel, TelemetryText};
 use gpui::{
-    App, AppContext, Bounds, Context, DisplayId, Entity, FocusHandle, Focusable, Global,
-    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
+    App, AppContext, Bounds, ClipboardItem, Context, DisplayId, Entity, FocusHandle, Focusable,
+    Global, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
     StatefulInteractiveElement, StyleRefinement, Styled, Window, WindowBackgroundAppearance,
     WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point, prelude::FluentBuilder, px,
     size,
@@ -22,6 +22,7 @@ use kestrel_platform::StatusClick;
 use kestrel_ui::components::{
     ButtonKind, Tone, badge, button, icon, icon_button, keycap, muted, segmented,
 };
+use kestrel_ui::line_edit::{Edit, LineEdit, selection_color};
 use kestrel_ui::theme::{HAIRLINE, radius, space};
 use kestrel_ui::{Theme, Typography};
 use std::time::{Duration, Instant, SystemTime};
@@ -247,7 +248,8 @@ impl Popover {
 /// telemetry tick.
 pub struct PopoverBody {
     focus: FocusHandle,
-    query: String,
+    /// The search field (text, cursor, selection).
+    query: LineEdit,
     tab: usize,
     selected: usize,
     /// Search results for the query they were computed for; rebuilt when it changes,
@@ -261,7 +263,7 @@ impl PopoverBody {
         window.focus(&focus, cx);
         Self {
             focus,
-            query: String::new(),
+            query: LineEdit::default(),
             tab: 0,
             selected: 0,
             hits: None,
@@ -275,8 +277,13 @@ impl PopoverBody {
 
     /// The cached hits for the current query (computed once per query change).
     fn hits(&mut self, cx: &App) -> &[Hit] {
-        if self.hits.as_ref().is_none_or(|(q, _)| *q != self.query) {
-            self.hits = Some((self.query.clone(), compute_hits(&self.query, cx)));
+        if self
+            .hits
+            .as_ref()
+            .is_none_or(|(q, _)| q != self.query.text())
+        {
+            let q = self.query.text().to_owned();
+            self.hits = Some((q.clone(), compute_hits(&q, cx)));
         }
         self.hits.as_ref().map(|(_, h)| h.as_slice()).unwrap_or(&[])
     }
@@ -304,14 +311,10 @@ impl PopoverBody {
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
         let m = k.modifiers;
-        let searching = !self.query.trim().is_empty();
+        let searching = !self.query.text().trim().is_empty();
         match k.key.as_str() {
             "escape" if searching => self.query.clear(),
             "escape" => return self.close(window, cx),
-            "backspace" if m.platform || m.alt => self.query.clear(),
-            "backspace" => {
-                self.query.pop();
-            }
             "up" => self.selected = self.selected.saturating_sub(1),
             "down" => self.selected = (self.selected + 1).min(MAX_RESULTS - 1),
             "enter" if searching => return self.run_hit(self.selected, window, cx),
@@ -338,13 +341,18 @@ impl PopoverBody {
                 self.close(window, cx);
                 return open_item(&item, window, cx);
             }
-            _ if m.platform || m.control => return,
-            _ => match &k.key_char {
-                Some(ch) if !ch.chars().any(char::is_control) => {
-                    self.query.push_str(ch);
+            // Editing keys go to the field; other ⌘ keys reach window_keys.
+            key => match self.query.handle(key, k.key_char.as_deref(), m.into(), || {
+                cx.read_from_clipboard().and_then(|c| c.text())
+            }) {
+                Edit::Unhandled => return,
+                Edit::Copy(t) => cx.write_to_clipboard(ClipboardItem::new_string(t)),
+                Edit::Cut(t) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(t));
                     self.selected = 0;
                 }
-                _ => return,
+                Edit::Changed => self.selected = 0,
+                Edit::Moved => {}
             },
         }
         cx.stop_propagation();
@@ -380,12 +388,13 @@ impl PopoverBody {
                     .flex()
                     .items_center()
                     .t_body_md()
-                    .when(!empty, |d| {
-                        d.text_color(c.on_surface).child(self.query.clone())
-                    })
                     // Static caret: no blink timer, so an idle open popover costs no frames.
-                    .when(focused, |d| {
-                        d.child(div().w(px(1.5)).h(px(15.)).bg(c.primary))
+                    .when(!empty || focused, |d| {
+                        d.text_color(c.on_surface).child(self.query.view(
+                            focused,
+                            selection_color(c.accent),
+                            div().flex_none().w(px(1.5)).h(px(15.)).bg(c.primary),
+                        ))
                     })
                     .when(empty, |d| {
                         d.child(
@@ -536,13 +545,10 @@ impl PopoverBody {
             .border_color(c.outline_variant)
             .bg(c.surface_container_low);
         if hits.is_empty() {
-            return list.child(
-                div()
-                    .p(space::LG)
-                    .flex()
-                    .justify_center()
-                    .child(muted(t, format!("No matches for “{}”", self.query.trim()))),
-            );
+            return list.child(div().p(space::LG).flex().justify_center().child(muted(
+                t,
+                format!("No matches for “{}”", self.query.text().trim()),
+            )));
         }
         list.children(hits.into_iter().enumerate().map(|(i, hit)| {
             let (icon_name, title, subtitle): (&str, SharedString, SharedString) = match &hit {
@@ -741,7 +747,7 @@ impl Render for PopoverBody {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _timer = kestrel_ui::RenderTimer::start("popover-body");
         let t = Theme::get(cx);
-        let searching = !self.query.trim().is_empty();
+        let searching = !self.query.text().trim().is_empty();
         let search = self.search_field(&t, window);
         let body = if searching {
             div()

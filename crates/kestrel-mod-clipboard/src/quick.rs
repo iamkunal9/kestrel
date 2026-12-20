@@ -10,17 +10,18 @@ use crate::{
     kind_label, overview, paste, search, shortcut_label, size_label, title, toggle_pin,
 };
 use gpui::{
-    App, AppContext, Bounds, Context, FocusHandle, Focusable, Global, InteractiveElement,
-    IntoElement, KeyDownEvent, ObjectFit, ParentElement, Render, RenderImage, ScrollStrategy,
-    SharedString, StatefulInteractiveElement, Styled, StyledImage, Task, UniformListScrollHandle,
-    Window, WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div,
-    img, prelude::FluentBuilder, px, size, uniform_list,
+    App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, Focusable, Global,
+    InteractiveElement, IntoElement, KeyDownEvent, ObjectFit, ParentElement, Render, RenderImage,
+    ScrollStrategy, SharedString, StatefulInteractiveElement, Styled, StyledImage, Task,
+    UniformListScrollHandle, Window, WindowBackgroundAppearance, WindowBounds, WindowHandle,
+    WindowKind, WindowOptions, div, img, prelude::FluentBuilder, px, size, uniform_list,
 };
 use kestrel_core::format::{clock_12h, relative_age};
 use kestrel_module_api::permissions::{granted, refresh_permissions};
 use kestrel_module_api::shell;
 use kestrel_platform::Permission;
 use kestrel_ui::components::{ButtonKind, Tone, badge, button, icon, keycap, muted};
+use kestrel_ui::line_edit::{Edit, LineEdit, selection_color};
 use kestrel_ui::theme::{HAIRLINE, radius, space};
 use kestrel_ui::{Theme, Typography};
 use std::sync::Arc;
@@ -106,7 +107,8 @@ pub fn open(cx: &mut App) {
 
 pub struct QuickPaste {
     focus: FocusHandle,
-    query: String,
+    /// The search field (text, cursor, selection).
+    query: LineEdit,
     filter: Filter,
     selected: usize,
     scroll: UniformListScrollHandle,
@@ -172,7 +174,7 @@ impl QuickPaste {
         refresh_permissions(cx);
         Self {
             focus,
-            query: String::new(),
+            query: LineEdit::default(),
             filter: Filter::All,
             selected: 0,
             scroll: UniformListScrollHandle::new(),
@@ -226,14 +228,13 @@ impl QuickPaste {
     /// Recompute the rows only when the history, query or filter changed.
     fn refresh_rows(&mut self, cx: &App) {
         let generation = crate::generation(cx);
-        let fresh = self
-            .rows
-            .key
-            .as_ref()
-            .is_some_and(|(g, q, f)| *g == generation && *q == self.query && *f == self.filter);
+        let fresh = self.rows.key.as_ref().is_some_and(|(g, q, f)| {
+            *g == generation && q == self.query.text() && *f == self.filter
+        });
         if !fresh {
-            self.rows.clips = search(self.filter, &self.query, MAX_ROWS, cx);
-            self.rows.key = Some((generation, self.query.clone(), self.filter));
+            let q = self.query.text().to_owned();
+            self.rows.clips = search(self.filter, &q, MAX_ROWS, cx);
+            self.rows.key = Some((generation, q, self.filter));
         }
     }
 
@@ -298,28 +299,34 @@ impl QuickPaste {
                     toggle_pin(id, cx);
                 }
             }
-            "backspace" if m.platform => {
+            // ⌘⌫ deletes the highlighted clip, unless search text is selected (⌘A ⌘⌫
+            // must clear the search, not delete a clip).
+            "backspace" if m.platform && self.query.selection().is_none() => {
                 if let Some(id) = current {
                     delete(id, cx);
                     self.selected = self.selected.min(count.saturating_sub(2));
                 }
             }
-            "backspace" if m.alt => self.query.clear(),
-            "backspace" => {
-                self.query.pop();
-                self.selected = 0;
+            key if m.platform && key.len() == 1 && key.parse::<usize>().is_ok() => {
+                match key.parse::<usize>() {
+                    Ok(n @ 1..=INSTANT_KEYS) => {
+                        return self.paste_row(n - 1, m.shift, window, cx);
+                    }
+                    _ => return,
+                }
             }
-            key if m.platform && key.len() == 1 => match key.parse::<usize>() {
-                Ok(n @ 1..=INSTANT_KEYS) => return self.paste_row(n - 1, m.shift, window, cx),
-                _ => return,
-            },
-            _ if m.platform || m.control => return,
-            _ => match &k.key_char {
-                Some(ch) if !ch.chars().any(char::is_control) => {
-                    self.query.push_str(ch);
+            // Editing keys go to the field; other ⌘ keys reach window_keys.
+            key => match self.query.handle(key, k.key_char.as_deref(), m.into(), || {
+                cx.read_from_clipboard().and_then(|c| c.text())
+            }) {
+                Edit::Unhandled => return,
+                Edit::Copy(t) => cx.write_to_clipboard(ClipboardItem::new_string(t)),
+                Edit::Cut(t) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(t));
                     self.selected = 0;
                 }
-                _ => return,
+                Edit::Changed => self.selected = 0,
+                Edit::Moved => {}
             },
         }
         cx.stop_propagation();
@@ -363,11 +370,12 @@ impl QuickPaste {
                     .flex()
                     .items_center()
                     .t_body_md()
-                    .when(!empty, |d| {
-                        d.text_color(c.on_surface).child(self.query.clone())
-                    })
-                    .when(focused, |d| {
-                        d.child(div().w(px(1.5)).h(px(15.)).bg(c.primary))
+                    .when(!empty || focused, |d| {
+                        d.text_color(c.on_surface).child(self.query.view(
+                            focused,
+                            selection_color(c.accent),
+                            div().flex_none().w(px(1.5)).h(px(15.)).bg(c.primary),
+                        ))
                     })
                     .when(empty, |d| {
                         d.child(
@@ -441,7 +449,7 @@ impl QuickPaste {
     fn list(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let c = t.colors;
         if self.rows.clips.is_empty() {
-            let msg = if self.query.trim().is_empty() {
+            let msg = if self.query.text().trim().is_empty() {
                 "Nothing copied yet"
             } else {
                 "No matching clips"
