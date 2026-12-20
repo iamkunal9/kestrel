@@ -223,4 +223,19 @@ pub mod lid {
     pub fn spawn_watchdog(_: &Path) -> Result<u32, PlatformError> {
         unsupported()
     }
+    pub fn lid_closed() -> bool {
+        false
+    }
+    pub fn external_display_active() -> bool {
+        false
+    }
+    pub fn sleep_displays_now() -> Result<(), PlatformError> {
+        unsupported()
+    }
+    pub struct LidWatch;
+    impl LidWatch {
+        pub fn start(_: async_channel::Sender<bool>) -> Result<Self, PlatformError> {
+            unsupported()
+        }
+    }
 }

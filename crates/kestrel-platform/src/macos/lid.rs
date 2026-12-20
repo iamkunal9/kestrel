@@ -191,6 +191,177 @@ exit 0"#;
         .map_err(|e| PlatformError(format!("watchdog: {e}")))
 }
 
+// ---------------------------------------------------------------- lid state (ADR-0067)
+
+use core_foundation::base::{CFType, CFTypeRef, TCFType};
+use core_foundation::boolean::CFBoolean;
+use core_foundation::runloop::{
+    CFRunLoop, CFRunLoopSource, CFRunLoopSourceRef, kCFRunLoopCommonModes,
+};
+use core_foundation::string::{CFString, CFStringRef};
+use std::ffi::{c_char, c_void};
+
+#[link(name = "IOKit", kind = "framework")]
+unsafe extern "C" {
+    fn IONotificationPortCreate(main_port: u32) -> *mut c_void;
+    fn IONotificationPortGetRunLoopSource(port: *mut c_void) -> CFRunLoopSourceRef;
+    fn IONotificationPortDestroy(port: *mut c_void);
+    fn IOServiceMatching(name: *const c_char) -> *mut c_void;
+    fn IOServiceGetMatchingService(main_port: u32, matching: *mut c_void) -> u32;
+    fn IOServiceAddInterestNotification(
+        port: *mut c_void,
+        service: u32,
+        interest: *const c_char,
+        callback: extern "C" fn(*mut c_void, u32, u32, *mut c_void),
+        refcon: *mut c_void,
+        notification: *mut u32,
+    ) -> i32;
+    fn IOObjectRelease(object: u32) -> i32;
+    fn IORegistryEntryCreateCFProperty(
+        entry: u32,
+        key: CFStringRef,
+        allocator: *const c_void,
+        options: u32,
+    ) -> CFTypeRef;
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGGetActiveDisplayList(max: u32, displays: *mut u32, count: *mut u32) -> i32;
+    fn CGDisplayIsBuiltin(display: u32) -> u32;
+}
+
+/// iokit_family_msg(sub_iokit_powermanagement, 0x100); the argument's bit 0 is "closed".
+const MSG_CLAMSHELL_STATE_CHANGE: u32 = 0xE003_4100;
+
+fn root_domain() -> Option<u32> {
+    // SAFETY: IOServiceMatching returns a dictionary that IOServiceGetMatchingService
+    // consumes; a zero service means not found.
+    let s =
+        unsafe { IOServiceGetMatchingService(0, IOServiceMatching(c"IOPMrootDomain".as_ptr())) };
+    (s != 0).then_some(s)
+}
+
+/// Whether the built-in lid is closed right now (false on Macs without one).
+pub fn lid_closed() -> bool {
+    let Some(root) = root_domain() else {
+        return false;
+    };
+    let key = CFString::new("AppleClamshellState");
+    // SAFETY: Create-rule property (or null), wrapped so it is released; root released after.
+    unsafe {
+        let v =
+            IORegistryEntryCreateCFProperty(root, key.as_concrete_TypeRef(), std::ptr::null(), 0);
+        let closed = (!v.is_null())
+            .then(|| CFType::wrap_under_create_rule(v))
+            .and_then(|v| v.downcast::<CFBoolean>())
+            .is_some_and(bool::from);
+        IOObjectRelease(root);
+        closed
+    }
+}
+
+/// Whether any display other than the built-in one is on (closed-lid with a monitor).
+pub fn external_display_active() -> bool {
+    let mut ids = [0u32; 16];
+    let mut n = 0u32;
+    // SAFETY: the buffer holds `ids.len()` entries; `n` receives how many were written.
+    unsafe {
+        if CGGetActiveDisplayList(ids.len() as u32, ids.as_mut_ptr(), &mut n) != 0 {
+            return false;
+        }
+        ids[..n as usize]
+            .iter()
+            .any(|&d| CGDisplayIsBuiltin(d) == 0)
+    }
+}
+
+/// Turn the displays off now (no admin rights needed). Blocks for one process spawn.
+pub fn sleep_displays_now() -> Result<(), PlatformError> {
+    let ok = Command::new(PMSET)
+        .arg("displaysleepnow")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| PlatformError(format!("pmset: {e}")))?
+        .success();
+    ok.then_some(())
+        .ok_or_else(|| PlatformError("pmset displaysleepnow failed".into()))
+}
+
+/// Sends `true` when the lid closes and `false` when it opens, from IOKit's power
+/// management notifications on the main run loop. Stops on drop.
+pub struct LidWatch {
+    port: *mut c_void,
+    notifier: u32,
+    source: CFRunLoopSource,
+    ctx: *mut async_channel::Sender<bool>,
+}
+
+extern "C" fn lid_message(ctx: *mut c_void, _service: u32, msg: u32, arg: *mut c_void) {
+    if msg != MSG_CLAMSHELL_STATE_CHANGE {
+        return;
+    }
+    // SAFETY: ctx is the boxed sender owned by the live LidWatch.
+    let tx = unsafe { &*(ctx as *const async_channel::Sender<bool>) };
+    let _ = tx.try_send(arg as usize & 1 != 0);
+}
+
+impl LidWatch {
+    pub fn start(events: async_channel::Sender<bool>) -> Result<Self, PlatformError> {
+        let root = root_domain().ok_or_else(|| PlatformError("no IOPMrootDomain".into()))?;
+        // SAFETY: standard IOKit notification setup; every failure path releases what was
+        // created, and the context box outlives the source (see Drop).
+        unsafe {
+            let port = IONotificationPortCreate(0);
+            if port.is_null() {
+                IOObjectRelease(root);
+                return Err(PlatformError("IONotificationPortCreate failed".into()));
+            }
+            let ctx = Box::into_raw(Box::new(events));
+            let mut notifier = 0u32;
+            let rc = IOServiceAddInterestNotification(
+                port,
+                root,
+                c"IOGeneralInterest".as_ptr(),
+                lid_message,
+                ctx.cast(),
+                &mut notifier,
+            );
+            IOObjectRelease(root);
+            if rc != 0 {
+                IONotificationPortDestroy(port);
+                drop(Box::from_raw(ctx));
+                return Err(PlatformError(format!("lid watch failed: {rc:#x}")));
+            }
+            // Get-rule source owned by the port.
+            let source =
+                CFRunLoopSource::wrap_under_get_rule(IONotificationPortGetRunLoopSource(port));
+            CFRunLoop::get_main().add_source(&source, kCFRunLoopCommonModes);
+            Ok(Self {
+                port,
+                notifier,
+                source,
+                ctx,
+            })
+        }
+    }
+}
+
+impl Drop for LidWatch {
+    fn drop(&mut self) {
+        // SAFETY: as in `start`; once the source is removed and the port destroyed the
+        // callback cannot fire, so the sender box can be freed.
+        unsafe {
+            CFRunLoop::get_main().remove_source(&self.source, kCFRunLoopCommonModes);
+            IOObjectRelease(self.notifier);
+            IONotificationPortDestroy(self.port);
+            drop(Box::from_raw(self.ctx));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,5 +413,14 @@ mod tests {
             String::from_utf8_lossy(&out.stdout),
             String::from_utf8_lossy(&out.stderr)
         );
+    }
+
+    #[test]
+    fn lid_state_reads_without_panicking() {
+        // Open or closed, the query must succeed quietly; desktops report open.
+        let _ = lid_closed();
+        let _ = external_display_active();
+        let (tx, _rx) = async_channel::unbounded();
+        drop(LidWatch::start(tx).expect("lid watch"));
     }
 }

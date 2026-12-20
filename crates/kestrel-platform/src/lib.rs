@@ -75,6 +75,8 @@ pub enum AwakeMode {
     SystemAndDisplay,
     /// Keep the system awake but let the display sleep.
     SystemOnly,
+    /// Keep only the display awake (paired with a `SystemOnly` hold; ADR-0067).
+    DisplayOnly,
 }
 
 /// Holds an OS power assertion for as long as it is alive. Dropping it releases it.
@@ -709,6 +711,26 @@ pub mod lid {
     /// lease. Returns the watchdog's pid.
     pub fn spawn_watchdog(lease: &Path) -> Result<u32, PlatformError> {
         imp::lid::spawn_watchdog(lease)
+    }
+    /// Whether the built-in lid is closed right now (false without one).
+    pub fn lid_closed() -> bool {
+        imp::lid::lid_closed()
+    }
+    /// Whether a display other than the built-in one is on.
+    pub fn external_display_active() -> bool {
+        imp::lid::external_display_active()
+    }
+    /// Turn the displays off now. Blocks for one process spawn.
+    pub fn sleep_displays_now() -> Result<(), PlatformError> {
+        imp::lid::sleep_displays_now()
+    }
+    /// Sends `true` when the lid closes and `false` when it opens; stops on drop.
+    /// Create it on the main thread.
+    pub struct LidWatch(#[allow(dead_code)] imp::lid::LidWatch);
+    impl LidWatch {
+        pub fn start(events: async_channel::Sender<bool>) -> Result<Self, PlatformError> {
+            imp::lid::LidWatch::start(events).map(Self)
+        }
     }
 }
 

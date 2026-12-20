@@ -61,6 +61,8 @@ unsafe extern "C" {
 /// the last reference (session end or a late-finishing acquire) releases it.
 pub(crate) struct Slot {
     _hold: Arc<Mutex<Option<Hold>>>,
+    /// Lid open/close events, so the display can go dark while closed (ADR-0067).
+    _watch: Option<lid::LidWatch>,
 }
 
 /// Start closed-lid mode for a new session: acquire off the main thread, then re-check
@@ -103,7 +105,26 @@ pub(crate) fn start(cx: &mut App) -> (Slot, Vec<Task<()>>) {
             .await;
         }
     });
-    (Slot { _hold: slot }, vec![acquire, recheck])
+    let (tx, rx) = async_channel::unbounded();
+    let watch = lid::LidWatch::start(tx)
+        .map_err(|e| log::warn!("closed lid: {e}"))
+        .ok();
+    let moved = cx.spawn(async move |cx| {
+        // Already closed (e.g. resumed with the lid shut): act on it once at the start.
+        if cx.background_spawn(async { lid::lid_closed() }).await {
+            cx.update(|cx| crate::lid_moved(true, cx));
+        }
+        while let Ok(closed) = rx.recv().await {
+            cx.update(|cx| crate::lid_moved(closed, cx));
+        }
+    });
+    (
+        Slot {
+            _hold: slot,
+            _watch: watch,
+        },
+        vec![acquire, recheck, moved],
+    )
 }
 
 /// At launch: a lease left by a Kestrel that is gone means it died holding

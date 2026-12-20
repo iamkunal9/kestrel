@@ -371,6 +371,9 @@ struct Session {
     reason: Reason,
     ends_at: Option<SystemTime>,
     _assertion: AwakeAssertion,
+    /// Display hold, separate so it can be let go while the lid is closed (ADR-0067).
+    display: Option<AwakeAssertion>,
+    wants_display: bool,
     _tasks: Vec<Task<()>>,
     _battery: Option<PowerSourceWatch>,
     _wake: Option<kestrel_platform::WakeWatch>,
@@ -433,12 +436,14 @@ pub fn start(preset: Preset, cx: &mut App) {
 fn begin(reason: Reason, duration: Option<Duration>, cx: &mut App) {
     end(None, cx);
     let prefs = awake_settings(cx);
-    let mode = if prefs.allow_display_sleep {
-        AwakeMode::SystemOnly
-    } else {
-        AwakeMode::SystemAndDisplay
-    };
-    let assertion = match AwakeAssertion::acquire(mode, "Kestrel Keep Awake") {
+    let wants_display = !prefs.allow_display_sleep;
+    let acquired = AwakeAssertion::acquire(AwakeMode::SystemOnly, ASSERTION_NAME).and_then(|a| {
+        let display = wants_display
+            .then(|| AwakeAssertion::acquire(AwakeMode::DisplayOnly, ASSERTION_NAME))
+            .transpose()?;
+        Ok((a, display))
+    });
+    let (assertion, display) = match acquired {
         Ok(a) => a,
         Err(err) => {
             log::error!("keep awake: {err}");
@@ -507,6 +512,8 @@ fn begin(reason: Reason, duration: Option<Duration>, cx: &mut App) {
         reason,
         ends_at,
         _assertion: assertion,
+        display,
+        wants_display,
         _tasks: tasks,
         _battery: battery,
         _wake: wake,
@@ -514,6 +521,34 @@ fn begin(reason: Reason, duration: Option<Duration>, cx: &mut App) {
     });
     kestrel_platform::set_status_item_active(true);
     cx.refresh_windows();
+}
+
+const ASSERTION_NAME: &str = "Kestrel Keep Awake";
+
+/// Closed-lid mode saw the lid move (ADR-0067). Closed with no external display: let the
+/// display go and turn it off now (the keyboard backlight follows). Opened: hold it again.
+pub(crate) fn lid_moved(closed: bool, cx: &mut App) {
+    let Some(s) = cx.default_global::<AwakeState>().session.as_mut() else {
+        return;
+    };
+    if closed {
+        if kestrel_platform::lid::external_display_active() {
+            return; // a monitor is in use: leave it alone
+        }
+        s.display = None;
+        log::info!("closed lid: lid closed, turning the display off");
+        cx.background_spawn(async {
+            if let Err(e) = kestrel_platform::lid::sleep_displays_now() {
+                log::warn!("closed lid: {e}");
+            }
+        })
+        .detach();
+    } else if s.wants_display && s.display.is_none() {
+        log::info!("closed lid: lid opened, holding the display again");
+        s.display = AwakeAssertion::acquire(AwakeMode::DisplayOnly, ASSERTION_NAME)
+            .map_err(|e| log::warn!("keep awake: {e}"))
+            .ok();
+    }
 }
 
 /// Event-driven battery watch for the session's lifetime (none on desktops).

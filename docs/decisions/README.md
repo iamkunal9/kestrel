@@ -66,6 +66,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0064](0064-signed-self-updater.md) | Signed self-updater: P-256 manifest signature, same-signer code check, atomic swap | Accepted | 2026-12-20 |
 | [0065](0065-resume-keep-awake-after-restart.md) | Resume a manual Keep Awake session after Kestrel restarts | Accepted | 2026-12-20 |
 | [0066](0066-closed-lid-mode-sudoers-rule.md) | Closed-lid mode through a one-time sudoers rule with a crash watchdog; user Quit ends a saved session | Accepted | 2026-12-20 |
+| [0067](0067-display-off-with-lid-closed.md) | Turn the display off while the lid is closed in closed-lid mode | Accepted | 2026-12-20 |
 
 ## Known decisions without an ADR yet
 - Settled on 2026-12-19 with the user's "use the recommended defaults": cloud voice provider (ADR-0032), clipboard persistence default (ADR-0024), Globe-key onboarding (ADR-0033), product name (ADR-0007).

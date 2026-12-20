@@ -30,6 +30,7 @@ impl AwakeAssertion {
                 &["PreventUserIdleSystemSleep", "PreventUserIdleDisplaySleep"]
             }
             AwakeMode::SystemOnly => &["PreventUserIdleSystemSleep"],
+            AwakeMode::DisplayOnly => &["PreventUserIdleDisplaySleep"],
         };
         let name = CFString::new(reason);
         let mut this = Self {
