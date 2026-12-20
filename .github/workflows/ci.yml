@@ -19,6 +19,17 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Permissive licences (+ MPL-2.0) only in the shipped dependency tree (deny.toml).
+  # cargo-deny-action is a container action, which runs only on Linux runners; deny.toml
+  # pins the graph to aarch64-apple-darwin, so the result is the same as on macOS.
+  licences:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses
+
   macos:
     runs-on: macos-latest
     steps:
@@ -43,13 +54,6 @@ jobs:
 
       - name: Test
         run: cargo test --workspace
-
-      # Permissive licences (+ MPL-2.0) only in the shipped dependency tree (deny.toml).
-      # Licence check only: needs no secrets or network beyond the crates index.
-      - name: Licence check
-        uses: EmbarkStudios/cargo-deny-action@v2
-        with:
-          command: check licenses
 
       # bundle.sh sees `metal` and builds with --no-default-features (precompiled shaders).
       # Without KESTREL_SIGN_IDENTITY the bundle is ad-hoc signed (fine for an artifact).
