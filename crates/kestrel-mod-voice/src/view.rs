@@ -25,7 +25,7 @@ use kestrel_ui::text_field::TextField;
 use kestrel_ui::theme::space;
 use kestrel_ui::{Theme, Typography};
 
-pub const WHISPER_BUILT: bool = cfg!(feature = "whisper");
+pub const LOCAL_BUILT: bool = cfg!(feature = "local");
 
 fn shortcut_label(cx: &App) -> String {
     shell::hotkey_label(TOGGLE_HOTKEY, cx).unwrap_or_else(|| {
@@ -367,7 +367,7 @@ fn model_action(
     }
     let disk = dictation::model_disk(spec.id, cx);
     if disk.installed {
-        let active = s.whisper_model == spec.id;
+        let active = models::spec_or_default(&s.local_model).id == spec.id;
         return div()
             .flex()
             .items_center()
@@ -377,7 +377,7 @@ fn model_action(
             } else {
                 button(t, id("use"), "Use", ButtonKind::Secondary)
                     .on_click(move |_, _, cx| {
-                        set_voice_settings(cx, |s| s.whisper_model = spec.id.into())
+                        set_voice_settings(cx, |s| s.local_model = spec.id.into())
                     })
                     .into_any_element()
             })
@@ -473,16 +473,16 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
         ))
         .child(engine_card(
             &t,
-            EngineKind::Whisper,
+            EngineKind::Local,
             &s,
-            "Local whisper.cpp",
-            if WHISPER_BUILT {
-                "Offline · Metal"
+            "Local models",
+            if LOCAL_BUILT {
+                "Offline · Private"
             } else {
                 "Not in this build"
             },
-            "Zero cloud calls. Runs quantized GGML models on the Apple Silicon GPU.",
-            WHISPER_BUILT,
+            "Zero cloud calls. Parakeet or Cohere models run on this Mac's CPU (tstt engine).",
+            LOCAL_BUILT,
         ))
         .child(engine_card(
             &t,
@@ -551,12 +551,7 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                     .flex_1()
                     .w(px(0.)) // wrap instead of widening the pane
                     .min_w_0()
-                    .child(
-                        div()
-                            .t_title_md()
-                            .text_color(c.on_surface)
-                            .child(format!("whisper-{}", spec.id)),
-                    )
+                    .child(div().t_title_md().text_color(c.on_surface).child(spec.name))
                     .child(
                         div()
                             .t_mono_sm()
@@ -674,15 +669,17 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                         .child(div().t_mono_sm().text_color(c.on_surface_variant).child(models_dir_label())),
                 )
                 .child(model_rows)
-                .when(!WHISPER_BUILT, |d| {
-                    d.child(para(muted(&t, "Used by Local whisper.cpp, which this build leaves out (cargo feature `whisper`).")))
+                .when(!LOCAL_BUILT, |d| {
+                    d.child(para(muted(&t, "Used by Local models, which this build leaves out (cargo feature `local`).")))
+                })
+                .when(LOCAL_BUILT, |d| {
+                    d.child(para(muted(&t, "Downloaded from the tstt project's GitHub release and checked against a fixed SHA-256. Weights by NVIDIA (CC-BY-4.0) and Cohere (Apache-2.0).")))
                 }),
         )
         .child(
             list_group(&t)
                 .child(check_row(&t, "voice-hold-fn", true, ("Hold fn key to dictate (release to paste)", None), s.hold_fn, true, |s| s.hold_fn = !s.hold_fn))
                 .child(check_row(&t, "voice-restore", false, ("Restore clipboard after pasting", Some("Otherwise the dictation stays on the clipboard")), s.restore_clipboard, true, |s| s.restore_clipboard = !s.restore_clipboard))
-                .child(check_row(&t, "voice-metal", false, ("Use Apple Silicon Metal GPU acceleration", Some("Local whisper.cpp only")), s.metal, WHISPER_BUILT, |s| s.metal = !s.metal))
                 .child(
                     list_row(&t, false)
                         .child(

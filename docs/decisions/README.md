@@ -24,7 +24,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0018](0018-clipboard-engine-persistence.md) | Clipboard engine: hand-rolled pasteboard watcher, append-only encrypted log, hand-rolled fuzzy search | Accepted | 2026-12-19 |
 | [0019](0019-screen-capture-screencapturekit.md) | Screen capture via ScreenCaptureKit, freeze-then-select native overlay, ImageIO encoding | Accepted (overlay part superseded by 0028) | 2026-12-19 |
 | [0020](0020-ocr-vision-helper-process.md) | OCR and QR via Apple Vision in a short-lived helper process; PII blur with `regex` | Accepted | 2026-12-19 |
-| [0021](0021-voice-engines-capture.md) | Voice: Apple SpeechTranscriber default, optional whisper-rs, OpenAI-compatible cloud, cpal while dictating | Accepted | 2026-12-19 |
+| [0021](0021-voice-engines-capture.md) | Voice: Apple SpeechTranscriber default, optional whisper-rs, OpenAI-compatible cloud, cpal while dictating | Accepted (whisper superseded by 0068) | 2026-12-19 |
 | [0022](0022-packaging-signing-macos-floor.md) | Packaging with `scripts/bundle.sh`, stable signing, notarization; arm64-only, macOS 14 floor | Accepted (bundle id and signing fallback recorded in 0036) | 2026-12-19 |
 | [0023](0023-auto-update-deferred.md) | Auto-update deferred; later a hand-rolled signed updater instead of Sparkle | Superseded by 0064 | 2026-12-19 |
 | [0024](0024-clipboard-encryption-crate-keychain-and-retention-defaults.md) | Clipboard history: `chacha20poly1305` dependency, Keychain via raw Security FFI, persisted by default with 7-day retention | Accepted | 2026-12-19 |
@@ -32,7 +32,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0028](0028-capture-gpui-overlay-raw-cg-imageio.md) | Capture implementation: GPUI freeze overlay via `configure_overlay`, raw CoreGraphics/ImageIO FFI, BGRA `CapturedImage` | Accepted | 2026-12-19 |
 | [0029](0029-ocr-worker-protocol-fast-fallback.md) | OCR helper protocol: one `--ocr-worker` process per request, fast-mode fallback via a fresh process and a 24 h marker | Accepted | 2026-12-19 |
 | [0030](0030-returning-allocator-large-blocks.md) | Global allocator: map ≥ 1 MiB blocks with `mmap` so screenshot buffers leave the footprint on free | Accepted | 2026-12-19 |
-| [0032](0032-voice-engine-defaults-cloud-provider.md) | Voice engine defaults, cloud provider, and how the speech shim is built | Accepted | 2026-12-19 |
+| [0032](0032-voice-engine-defaults-cloud-provider.md) | Voice engine defaults, cloud provider, and how the speech shim is built | Accepted (whisper superseded by 0068) | 2026-12-19 |
 | [0033](0033-globe-key-onboarding.md) | Globe (fn) key onboarding: one-click "Do Nothing" with an on-disk backup | Accepted | 2026-12-19 |
 | [0034](0034-dictation-interaction-defaults.md) | Dictation interaction defaults: tap threshold, toggle shortcut, no pre-roll, RAM-only history | Accepted | 2026-12-19 |
 | [0036](0036-bundle-id-signing-workflow.md) | Bundle id `dev.kestrel.Kestrel`, signing-identity fallback chain, committed app icon | Accepted (signing step superseded by 0063) | 2026-12-19 |
@@ -67,6 +67,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0065](0065-resume-keep-awake-after-restart.md) | Resume a manual Keep Awake session after Kestrel restarts | Accepted | 2026-12-20 |
 | [0066](0066-closed-lid-mode-sudoers-rule.md) | Closed-lid mode through a one-time sudoers rule with a crash watchdog; user Quit ends a saved session | Accepted | 2026-12-20 |
 | [0067](0067-display-off-with-lid-closed.md) | Turn the display off while the lid is closed in closed-lid mode | Accepted | 2026-12-20 |
+| [0068](0068-local-speech-engine-tstt.md) | Local speech engine: vendored tstt (Parakeet, Cohere Nano) replaces whisper-rs | Accepted | 2026-12-20 |
 
 ## Known decisions without an ADR yet
 - Settled on 2026-12-19 with the user's "use the recommended defaults": cloud voice provider (ADR-0032), clipboard persistence default (ADR-0024), Globe-key onboarding (ADR-0033), product name (ADR-0007).

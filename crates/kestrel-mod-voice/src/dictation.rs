@@ -41,8 +41,8 @@ const NOTICE_FOR: Duration = Duration::from_millis(1800);
 const RETRY_NOTICE_FOR: Duration = Duration::from_secs(6);
 /// A failed clip is kept in RAM this long for Retry (ADR-0042).
 const RETRY_FOR: Duration = Duration::from_secs(60);
-/// whisper model is dropped this long after its last use.
-const WHISPER_IDLE: Duration = Duration::from_secs(60);
+/// The local speech model is freed this long after its last use.
+const LOCAL_IDLE: Duration = Duration::from_secs(60);
 
 // ------------------------------------------------------------------ recorder
 
@@ -304,8 +304,8 @@ pub fn suspend(cx: &mut App) {
     v.tap_starting = false;
     v.unload_task = None;
     v.retry = None;
-    #[cfg(feature = "whisper")]
-    crate::whisper::unload();
+    #[cfg(feature = "local")]
+    crate::local::unload();
 }
 
 /// Run the fn event tap iff the module is on, "hold fn" is enabled and Input Monitoring
@@ -843,7 +843,7 @@ fn finished(
         return; // cancelled meanwhile
     }
     v.phase = Phase::Idle;
-    if config.kind == EngineKind::Whisper {
+    if config.kind == EngineKind::Local {
         schedule_unload(cx);
     }
     match result {
@@ -1099,9 +1099,9 @@ fn notice_with(text: &str, retry: bool, cx: &mut App) {
 
 fn schedule_unload(cx: &mut App) {
     let task = cx.spawn(async move |cx| {
-        cx.background_executor().timer(WHISPER_IDLE).await;
-        #[cfg(feature = "whisper")]
-        crate::whisper::unload();
+        cx.background_executor().timer(LOCAL_IDLE).await;
+        #[cfg(feature = "local")]
+        crate::local::unload();
         let _ = cx;
     });
     voice(cx).unload_task = Some(task);

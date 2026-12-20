@@ -31,22 +31,19 @@ pub struct EngineConfig {
     pub language: Option<String>,
     pub cloud_base_url: String,
     pub cloud_model: String,
-    #[cfg_attr(not(feature = "whisper"), allow(dead_code))]
-    pub whisper_model_path: std::path::PathBuf,
-    #[cfg_attr(not(feature = "whisper"), allow(dead_code))]
-    pub metal: bool,
+    #[cfg_attr(not(feature = "local"), allow(dead_code))]
+    pub local_model_path: std::path::PathBuf,
 }
 
 impl EngineConfig {
     pub fn from_settings(s: &VoiceSettings) -> Self {
-        let spec = crate::models::spec(&s.whisper_model).unwrap_or(&crate::models::CATALOG[0]);
+        let spec = crate::models::spec_or_default(&s.local_model);
         Self {
             kind: s.engine,
             language: (!s.language.trim().is_empty()).then(|| s.language.trim().to_owned()),
             cloud_base_url: s.cloud_base_url.clone(),
             cloud_model: s.cloud_model.clone(),
-            whisper_model_path: crate::models::path(spec),
-            metal: s.metal,
+            local_model_path: crate::models::path(spec),
         }
     }
 
@@ -60,15 +57,14 @@ impl EngineConfig {
                 model: self.cloud_model.clone(),
                 language: self.language.clone(),
             }),
-            #[cfg(feature = "whisper")]
-            EngineKind::Whisper => Box::new(crate::whisper::Whisper {
-                model: self.whisper_model_path.clone(),
-                metal: self.metal,
+            #[cfg(feature = "local")]
+            EngineKind::Local => Box::new(crate::local::Local {
+                model: self.local_model_path.clone(),
                 language: self.language.clone(),
             }),
-            #[cfg(not(feature = "whisper"))]
-            EngineKind::Whisper => Box::new(Unavailable(
-                "this build has no whisper.cpp engine (cargo feature `whisper`)",
+            #[cfg(not(feature = "local"))]
+            EngineKind::Local => Box::new(Unavailable(
+                "this build has no local speech engine (cargo feature `local`)",
             )),
         }
     }
@@ -78,14 +74,17 @@ impl EngineConfig {
 pub fn engine_label(s: &VoiceSettings) -> String {
     match s.engine {
         EngineKind::Apple => "Apple · On-device".into(),
-        EngineKind::Whisper => format!("whisper · {}", s.whisper_model),
+        EngineKind::Local => format!(
+            "Local · {}",
+            crate::models::spec_or_default(&s.local_model).name
+        ),
         EngineKind::Cloud => format!("Cloud · {}", s.cloud_model),
     }
 }
 
-#[cfg(not(feature = "whisper"))]
+#[cfg(not(feature = "local"))]
 struct Unavailable(&'static str);
-#[cfg(not(feature = "whisper"))]
+#[cfg(not(feature = "local"))]
 impl Transcriber for Unavailable {
     fn begin(&self) -> EngineResult<Box<dyn Session>> {
         Err(self.0.into())

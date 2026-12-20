@@ -1,6 +1,6 @@
 # 0032. Voice engine defaults, cloud provider, and how the speech shim is built
 
-- **Status:** Accepted
+- **Status:** Accepted (local whisper engine superseded by 0068)
 - **Date:** 2026-12-19
 
 ## Context

@@ -4,7 +4,7 @@
 #   scripts/notices.sh [output]      default output: THIRD_PARTY_NOTICES
 #
 # Lists every crate compiled into Kestrel for aarch64-apple-darwin with all features
-# on (so the optional whisper engine is covered), with its licence, repository and the
+# on, with its licence, repository and the
 # copyright lines from its own licence files; then the bundled fonts and icons; then
 # the full text of each licence type once. The texts live in scripts/licenses/:
 # Apache-2.0, MPL-2.0, Unicode-3.0 and Unlicense are verbatim copies from crates in
@@ -115,12 +115,28 @@ lines += [
     "Vendored C/C++ code",
     "===================",
     "",
-    "whisper.cpp / ggml (inside whisper-rs-sys; only with the optional `whisper` feature)",
+    "tstt (crates/kestrel-mod-voice/vendor/tstt; local speech engine, ADR-0068)",
     "  Licence:    MIT",
-    "  Repository: https://github.com/ggml-org/whisper.cpp",
-    "  Copyright (c) 2023-2024 The ggml authors",
+    "  Repository: https://github.com/spelabs-ai/tstt",
+    "  Copyright (c) 2026 SPE Labs",
+    "",
+    "Speech models (downloaded on request in Settings > Voice; not bundled)",
+    "=====================================================================",
+    "",
+    "Files converted to int8 by the tstt project (release v0.3.0) from:",
+    "",
+    "NVIDIA parakeet-tdt_ctc-110m",
+    "  Licence:    CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/)",
+    "  Source:     https://huggingface.co/nvidia/parakeet-tdt_ctc-110m",
+    "  Copyright (c) NVIDIA Corporation. Changed: converted and quantized to int8.",
+    "",
+    "Cohere Transcribe 2 Nano",
+    "  Licence:    Apache-2.0",
+    "  Source:     https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano",
+    "  Copyright (c) Cohere. Changed: converted and quantized to int8.",
     "",
 ]
+used.add("Apache-2.0")
 used.add("MIT")
 
 notice = "crates/kestrel-ui/assets/NOTICE.md"

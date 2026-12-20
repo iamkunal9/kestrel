@@ -2,7 +2,7 @@
 //!
 //! Hold fn (or press the toggle shortcut) → the mic opens and a notch HUD shows live
 //! levels → release → the clip is trimmed, transcribed by the chosen engine (Apple
-//! on-device by default, optional local whisper.cpp, or an OpenAI-compatible cloud) and
+//! on-device by default, the local tstt engine, or an OpenAI-compatible cloud) and
 //! pasted at the cursor. Nothing runs while idle except the fn event tap.
 
 mod cloud;
@@ -11,12 +11,12 @@ mod dsp;
 mod engine;
 mod globe;
 mod hud;
+#[cfg(feature = "local")]
+mod local;
 mod models;
 mod press;
 mod settings;
 mod view;
-#[cfg(feature = "whisper")]
-mod whisper;
 
 use gpui::{AnyElement, App, SharedString, Window};
 use kestrel_core::{FeedItem, FeedKind};

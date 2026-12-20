@@ -8,7 +8,7 @@ Kestrel is a working name and the app is pre-release.
 
 - **Clipboard history.** Searchable history of text, links, images and files, with pins, per-app ignore list and tracking-parameter cleanup for URLs. Quick paste panel on ⌘⇧V. History is encrypted on disk and kept for 7 days by default. Password-manager ("concealed") clips stay in RAM for 60 s only, or are never recorded.
 - **Screenshots.** Full-screen and area capture, an annotator (arrow, box, redact, crop), pinned floating shots, and text / QR recognition with Apple Vision on this Mac. Detected API keys, access tokens and e-mail addresses can be blurred automatically (best effort; check before sharing).
-- **Voice dictation.** Hold fn (Globe) to dictate and release to paste at the cursor, or toggle with a shortcut. Engines: Apple's on-device speech recognition (default), an optional local whisper.cpp engine (build feature `whisper`), or any OpenAI-compatible cloud transcription API with your own key.
+- **Voice dictation.** Hold fn (Globe) to dictate and release to paste at the cursor, or toggle with a shortcut. Engines: Apple's on-device speech recognition (default), local models that run offline on your Mac (NVIDIA Parakeet for English, Cohere Nano for 14 languages, via the tstt engine), or any OpenAI-compatible cloud transcription API with your own key.
 - **Keep awake.** Keep the Mac or the display awake for a set time, indefinitely, while an app runs or while a file downloads, with an optional stop at low battery. Optional closed-lid mode (one-time admin password; ADR-0066) that turns the screen off while the lid is shut (ADR-0067). A running session resumes after a crash, update or restart; quitting Kestrel ends it.
 - **Command deck.** A popover from the menu-bar icon with a card per module, a unified search (⌘K) and a recent-activity feed. Right-click the icon for Settings, Launch at Login and Quit.
 - **Signed updates.** Checks for a new release about once a day and offers "Install & Relaunch". Every update must carry the project's signature and the same code signature as the installed app, or it is refused (ADR-0064).
@@ -54,7 +54,7 @@ Files & Folders prompts can appear when screenshots are saved to Desktop or anot
 
 ## Privacy: what is stored where
 
-Kestrel has no account, analytics or telemetry. It only goes on the network for the update check, cloud dictation (if you choose it), whisper model downloads (whisper builds only) and the speech assets macOS itself downloads for Apple's engine. The update check is a plain download of `latest.json` from this project's GitHub Releases about once a day (no identifiers sent beyond what any HTTPS request carries); turn it off in Settings › General.
+Kestrel has no account, analytics or telemetry. It only goes on the network for the update check, cloud dictation (if you choose it), local speech model downloads (only when you click Download) and the speech assets macOS itself downloads for Apple's engine. The update check is a plain download of `latest.json` from this project's GitHub Releases about once a day (no identifiers sent beyond what any HTTPS request carries); turn it off in Settings › General.
 
 | Data | Where | Notes |
 |---|---|---|
@@ -64,7 +64,7 @@ Kestrel has no account, analytics or telemetry. It only goes on the network for 
 | Cloud dictation API key | Login Keychain, service `dev.kestrel.voice` | Only if you enter one. |
 | Screenshots | The folder chosen in Settings › Screenshots (default `~/Desktop`), or `~/Library/Application Support/Kestrel/Shots/` when saving to a folder is off | The recent-shots list is `shots.json` in the data folder. |
 | Voice audio | RAM only | Discarded after transcription. With the cloud engine, the recording is sent to the configured provider (default `https://api.openai.com/v1`) under that provider's terms. Apple's engine runs on this Mac. |
-| Whisper models | `~/Library/Application Support/Kestrel/models/` | Only in builds with the `whisper` feature. |
+| Local speech models | `~/Library/Application Support/Kestrel/models/` | Only if you downloaded one. |
 | Globe key backup | `~/Library/Application Support/Kestrel/globe-key-backup.txt` | Your original fn-key setting, saved before Kestrel changes it. |
 | Update downloads | `~/Library/Caches/Kestrel/update/` | Deleted after each install attempt. |
 | Logs | `~/Library/Logs/Kestrel/kestrel.log` (rotated) | Diagnostic messages, level `warn` by default (`KESTREL_LOG` raises it). |

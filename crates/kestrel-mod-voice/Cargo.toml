@@ -1,6 +1,6 @@
 [package]
 name = "kestrel-mod-voice"
-description = "Hold-fn dictation: capture, Apple/whisper/cloud engines, notch HUD (ADR-0021, ADR-0032)."
+description = "Hold-fn dictation: capture, Apple/local (tstt)/cloud engines, notch HUD (ADR-0021, ADR-0032, ADR-0068)."
 edition.workspace = true
 version.workspace = true
 license.workspace = true
@@ -9,8 +9,8 @@ publish.workspace = true
 [features]
 # KESTREL_OPEN voice-* test hooks; off in release bundles (ADR-0061).
 dev-hooks = []
-# Local whisper.cpp engine (+~1.7 MB binary, 130–200 MB RAM while a model is loaded).
-whisper = ["dep:whisper-rs"]
+# Local tstt engine, vendored C99 (+~0.3 MB binary; models mmap'd; ADR-0068).
+local = ["dep:cc"]
 
 [dependencies]
 gpui.workspace = true
@@ -24,11 +24,8 @@ kestrel-ui.workspace = true
 kestrel-platform = { workspace = true, features = ["voice"] }
 kestrel-module-api.workspace = true
 
-[target.'cfg(target_os = "macos")'.dependencies]
-whisper-rs = { workspace = true, optional = true, features = ["metal"] }
-
-[target.'cfg(not(target_os = "macos"))'.dependencies]
-whisper-rs = { workspace = true, optional = true }
+[build-dependencies]
+cc = { workspace = true, optional = true }
 
 [lints]
 workspace = true

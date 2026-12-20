@@ -1,5 +1,5 @@
-//! whisper.cpp model catalogue and downloader (ADR-0021, ADR-0032): revision-pinned
-//! Hugging Face URLs, real sizes, HTTP Range resume into `<file>.part`, SHA-256 verify,
+//! Local speech model catalogue and downloader (ADR-0021, ADR-0032, ADR-0068): pinned
+//! release URLs, real sizes, HTTP Range resume into `<file>.part`, SHA-256 verify,
 //! atomic rename into `data_dir()/models`.
 
 use kestrel_platform::voice;
@@ -8,38 +8,40 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 pub struct ModelSpec {
-    /// Settings id and UI name suffix ("tiny.en-q5_1").
+    /// Settings id ("parakeet-en-q8").
     pub id: &'static str,
+    /// Shown in Settings.
+    pub name: &'static str,
     pub file: &'static str,
+    pub url: &'static str,
     pub bytes: u64,
     pub sha256: &'static str,
     pub note: &'static str,
 }
 
-const REVISION: &str = "5359861c739e955e79d9a303bcbc70fb988958b1";
+/// tstt's converted int8 models, release v0.3.0 (ADR-0068); hashes from its SHA256SUMS,
+/// checked against the files. Weights: NVIDIA (CC-BY-4.0), Cohere (Apache-2.0).
+#[cfg(test)]
+const RELEASE: &str = "https://github.com/spelabs-ai/tstt/releases/download/v0.3.0";
 
-/// Sizes and hashes from the Hugging Face API (`docs/research/05-voice.md` §4).
-pub const CATALOG: [ModelSpec; 3] = [
+pub const CATALOG: [ModelSpec; 2] = [
     ModelSpec {
-        id: "tiny.en-q5_1",
-        file: "ggml-tiny.en-q5_1.bin",
-        bytes: 32_166_155,
-        sha256: "c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b",
-        note: "~140 ms latency",
+        id: "parakeet-en-q8",
+        name: "Parakeet · English",
+        file: "parakeet-tdt-ctc-110m.q8.tstt",
+        url: "https://github.com/spelabs-ai/tstt/releases/download/v0.3.0/accurate.q8.tstt",
+        bytes: 116_518_407,
+        sha256: "2a817b96d9c9e134d413fbab0d6815bc95dd320a9bafb75f8d03434f04bfbc70",
+        note: "NVIDIA Parakeet 110M · fastest, punctuated",
     },
     ModelSpec {
-        id: "base.en-q8_0",
-        file: "ggml-base.en-q8_0.bin",
-        bytes: 81_781_811,
-        sha256: "a4d4a0768075e13cfd7e19df3ae2dbc4a68d37d36a7dad45e8410c9a34f8c87e",
-        note: "Balanced accuracy",
-    },
-    ModelSpec {
-        id: "large-v3-turbo-q5_0",
-        file: "ggml-large-v3-turbo-q5_0.bin",
-        bytes: 574_041_195,
-        sha256: "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
-        note: "Multilingual",
+        id: "cohere-nano-q8",
+        name: "Cohere Nano · 14 languages",
+        file: "cohere-transcribe-2-nano.q8.tstt",
+        url: "https://github.com/spelabs-ai/tstt/releases/download/v0.3.0/cohere_nano.q8.tstt",
+        bytes: 445_565_308,
+        sha256: "f0a4de440b240bf4703122749826814f3f21194d1568dac0f14887fcc48762fe",
+        note: "Cohere Transcribe 2 Nano · detects the language",
     },
 ];
 
@@ -59,6 +61,11 @@ pub fn spec(id: &str) -> Option<&'static ModelSpec> {
     CATALOG.iter().find(|m| m.id == id)
 }
 
+/// The configured model, or the default when the id is unknown (e.g. an old whisper id).
+pub fn spec_or_default(id: &str) -> &'static ModelSpec {
+    spec(id).unwrap_or(&CATALOG[0])
+}
+
 pub fn dir() -> PathBuf {
     kestrel_platform::data_dir().join("models")
 }
@@ -76,10 +83,7 @@ fn part_in(dir: &std::path::Path, spec: &ModelSpec) -> PathBuf {
 }
 
 pub fn url(spec: &ModelSpec) -> String {
-    format!(
-        "https://huggingface.co/ggerganov/whisper.cpp/resolve/{REVISION}/{}",
-        spec.file
-    )
+    spec.url.to_owned()
 }
 
 pub fn installed(spec: &ModelSpec) -> bool {
@@ -323,19 +327,23 @@ mod tests {
 
     #[test]
     fn catalogue_has_real_sizes() {
-        assert_eq!(size_label(CATALOG[0].bytes), "32.2 MB");
-        assert_eq!(size_label(CATALOG[1].bytes), "81.8 MB");
-        assert_eq!(size_label(CATALOG[2].bytes), "574 MB");
+        assert_eq!(size_label(CATALOG[0].bytes), "117 MB");
+        assert_eq!(size_label(CATALOG[1].bytes), "446 MB");
         assert!(CATALOG.iter().all(|m| m.sha256.len() == 64));
-        assert!(url(&CATALOG[0]).ends_with(&format!("{REVISION}/ggml-tiny.en-q5_1.bin")));
+        assert!(CATALOG.iter().all(|m| m.url.starts_with(RELEASE)));
+        assert_eq!(
+            spec("parakeet-en-q8").map(|m| m.file),
+            Some(CATALOG[0].file)
+        );
     }
 
-    /// Downloads tiny.en (32 MB) into a temp dir, interrupting once to exercise resume,
-    /// then (with `--features whisper`) transcribes /tmp/t.wav. Network; run with
-    /// `--ignored`. Deletes the model afterwards.
+    /// Downloads Parakeet (117 MB) from the pinned release into a temp dir, interrupting
+    /// once to exercise Range resume across GitHub's redirect, then (with
+    /// `--features local`) transcribes /tmp/t.wav. Network; run with `--ignored`.
+    /// Deletes the model afterwards.
     #[test]
     #[ignore]
-    fn downloads_resumes_and_verifies_tiny() {
+    fn downloads_resumes_and_verifies_parakeet() {
         let dir = std::env::temp_dir().join(format!("kestrel-models-{}", std::process::id()));
         let spec = &CATALOG[0];
         // Seed a partial file with the first real chunk to prove Range resume.
@@ -349,6 +357,7 @@ mod tests {
         };
         let first = voice::http_send(&req, None, None).unwrap();
         assert_eq!(first.status, 206);
+        assert_eq!(first.body.len(), 1_000_000);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(part_in(&dir, spec), &first.body).unwrap();
         let started = std::time::Instant::now();
@@ -356,7 +365,7 @@ mod tests {
         let file = dir.join(spec.file);
         assert_eq!(std::fs::metadata(&file).unwrap().len(), spec.bytes);
         eprintln!("downloaded + verified in {:.1?}", started.elapsed());
-        #[cfg(feature = "whisper")]
+        #[cfg(feature = "local")]
         if let Ok(bytes) = std::fs::read("/tmp/t.wav") {
             use crate::engine::Transcriber;
             let pcm: Vec<f32> = bytes[44..]
@@ -365,17 +374,16 @@ mod tests {
                 .iter()
                 .map(|c| f32::from(i16::from_le_bytes(*c)) / 32768.0)
                 .collect();
-            for metal in [true, true] {
+            for run in 0..2 {
                 let t = std::time::Instant::now();
-                let w = crate::whisper::Whisper {
+                let e = crate::local::Local {
                     model: file.clone(),
-                    metal,
                     language: None,
                 };
-                let text = w.begin().unwrap().finish(&pcm).unwrap();
-                eprintln!("whisper (metal={metal}) in {:.0?}: {text:?}", t.elapsed());
+                let text = e.begin().unwrap().finish(&pcm).unwrap();
+                eprintln!("local run {run} in {:.0?}: {text:?}", t.elapsed());
             }
-            crate::whisper::unload();
+            crate::local::unload();
         }
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -461,7 +469,9 @@ mod tests {
     fn fake_spec(data: &[u8]) -> &'static ModelSpec {
         Box::leak(Box::new(ModelSpec {
             id: "test",
+            name: "Test",
             file: "test.bin",
+            url: "https://example.invalid/test.bin",
             bytes: data.len() as u64,
             sha256: Box::leak(hex(&voice::sha256(data)).into_boxed_str()),
             note: "",

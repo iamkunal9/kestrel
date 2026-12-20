@@ -13,8 +13,9 @@ pub enum EngineKind {
     /// Apple SpeechTranscriber (macOS 26+), SFSpeechRecognizer on older systems.
     #[default]
     Apple,
-    /// whisper.cpp via whisper-rs (only in builds with the `whisper` feature).
-    Whisper,
+    /// The vendored tstt engine (ADR-0068). Settings saved before it say "whisper".
+    #[serde(alias = "whisper")]
+    Local,
     /// OpenAI-compatible `/audio/transcriptions`.
     Cloud,
 }
@@ -30,10 +31,10 @@ pub struct VoiceSettings {
     pub hold_fn: bool,
     /// Put the previous clipboard text back after pasting the dictation.
     pub restore_clipboard: bool,
-    /// whisper.cpp on the GPU (Metal).
-    pub metal: bool,
-    /// Catalogue id of the whisper model to use.
-    pub whisper_model: String,
+    /// Catalogue id of the local model to use. An id that is no longer in the catalogue
+    /// (e.g. a whisper model from before ADR-0068) falls back to the first entry.
+    #[serde(alias = "whisper_model")]
+    pub local_model: String,
     pub cloud_base_url: String,
     pub cloud_model: String,
     /// BCP-47-ish locale like "en_US"; empty = the system language.
@@ -46,8 +47,7 @@ impl Default for VoiceSettings {
             engine: EngineKind::Apple,
             hold_fn: true,
             restore_clipboard: false,
-            metal: true,
-            whisper_model: crate::models::CATALOG[0].id.to_owned(),
+            local_model: crate::models::CATALOG[0].id.to_owned(),
             cloud_base_url: DEFAULT_BASE_URL.to_owned(),
             cloud_model: DEFAULT_CLOUD_MODEL.to_owned(),
             language: String::new(),
@@ -75,8 +75,7 @@ mod tests {
             engine: EngineKind::Cloud,
             hold_fn: false,
             restore_clipboard: true,
-            metal: false,
-            whisper_model: "base.en-q8_0".into(),
+            local_model: "cohere-nano-q8".into(),
             cloud_base_url: "https://api.groq.com/openai/v1".into(),
             cloud_model: "whisper-large-v3-turbo".into(),
             language: "en_GB".into(),
@@ -94,7 +93,7 @@ mod tests {
         all.modules
             .insert(ID.into(), serde_json::json!({"engine": "whisper"}));
         let partial = all.module::<VoiceSettings>(ID);
-        assert_eq!(partial.engine, EngineKind::Whisper);
+        assert_eq!(partial.engine, EngineKind::Local);
         assert!(partial.hold_fn);
     }
 }

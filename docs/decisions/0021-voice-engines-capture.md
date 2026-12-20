@@ -1,6 +1,6 @@
 # 0021. Voice: Apple SpeechTranscriber default, optional whisper-rs, OpenAI-compatible cloud, cpal while dictating
 
-- **Status:** Accepted
+- **Status:** Accepted (local whisper engine superseded by 0068)
 - **Date:** 2026-12-19
 
 ## Context
