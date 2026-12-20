@@ -6,6 +6,8 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // `flavor::IS_DEV` reads this at compile time (ADR-0071).
+    println!("cargo:rerun-if-env-changed=KESTREL_FLAVOR");
     let voice = std::env::var_os("CARGO_FEATURE_VOICE").is_some();
     let macos = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos");
     if !(voice && macos) {

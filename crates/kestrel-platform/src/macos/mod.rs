@@ -33,5 +33,6 @@ pub fn data_dir() -> std::path::PathBuf {
     std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
         .unwrap_or_default()
-        .join("Library/Application Support/Kestrel")
+        .join("Library/Application Support")
+        .join(crate::flavor::DIR_NAME)
 }

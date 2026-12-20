@@ -23,7 +23,7 @@ Code comments such as `review H4` or `review M8` refer to findings in [docs/revi
 - `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` must pass.
 - Keep the idle memory and binary-size budgets in [docs/PLAN.md](docs/PLAN.md); say in the PR if a change affects them.
 - If you change dependencies, run `scripts/notices.sh` and commit the updated `THIRD_PARTY_NOTICES`.
-- Test permission flows from the app bundle (`scripts/bundle.sh`, then `open dist/Kestrel.app`), not from a terminal.
+- Test permission flows from the app bundle (`scripts/bundle.sh`, then `open "dist/Kestrel Dev.app"`), not from a terminal.
 
 ## Security issues
 

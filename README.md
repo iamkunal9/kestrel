@@ -49,8 +49,8 @@ No account, no analytics, no telemetry. Nothing leaves your Mac unless you choos
 ```sh
 git clone https://github.com/iamkunal9/kestrel && cd kestrel
 scripts/dev-cert.sh     # once: local signing identity, keeps permissions across rebuilds
-scripts/bundle.sh       # → dist/Kestrel.app
-open dist/Kestrel.app
+scripts/bundle.sh       # → "dist/Kestrel Dev.app" (runs next to an installed Kestrel)
+open "dist/Kestrel Dev.app"
 ```
 
 Rust 1.100 and the Xcode Command Line Tools. `cargo test --workspace` runs the tests. Contributor notes are in [AGENTS.md](AGENTS.md) and [CONTRIBUTING.md](CONTRIBUTING.md); design decisions in [docs/decisions/](docs/decisions/).

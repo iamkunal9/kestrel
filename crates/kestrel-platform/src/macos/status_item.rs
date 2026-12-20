@@ -111,6 +111,11 @@ impl StatusItem {
                 IMAGES.with(|i| *i.borrow_mut() = Some((n, a)));
             }
             button.setToolTip(Some(&NSString::from_str(config.tooltip)));
+            // Tell a dev build apart from the installed app at a glance (ADR-0071).
+            if crate::flavor::IS_DEV && button.image().is_some() {
+                button.setTitle(ns_string!("dev"));
+                button.setImagePosition(objc2_app_kit::NSCellImagePosition::ImageLeft);
+            }
             // SAFETY: target outlives the button (both owned by `StatusItem`).
             unsafe {
                 button.setTarget(Some(&target));
@@ -136,7 +141,10 @@ impl StatusItem {
         let Some(mtm) = MainThreadMarker::new() else {
             return;
         };
-        let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("Kestrel"));
+        let menu = NSMenu::initWithTitle(
+            NSMenu::alloc(mtm),
+            &NSString::from_str(crate::flavor::APP_NAME),
+        );
         menu.setAutoenablesItems(false);
         for entry in entries {
             let item = match entry {

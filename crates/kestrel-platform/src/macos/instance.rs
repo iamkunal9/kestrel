@@ -10,7 +10,12 @@ use objc2_foundation::{
 use std::os::fd::AsRawFd;
 use std::ptr::NonNull;
 
-const ACTIVATE: &str = "dev.kestrel.Kestrel.activate";
+/// Per flavour, so a dev build's second launch never pops up the installed app (ADR-0071).
+const ACTIVATE: &str = if crate::flavor::IS_DEV {
+    "dev.kestrel.Kestrel.dev.activate"
+} else {
+    "dev.kestrel.Kestrel.activate"
+};
 
 pub struct InstanceLock(#[allow(dead_code)] std::fs::File);
 

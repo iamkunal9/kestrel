@@ -37,7 +37,12 @@ use store::{History, Limits, NewClip};
 
 pub const ID: &str = "clipboard";
 pub const QUICK_PASTE: &str = "clipboard.quick_paste";
-const KEYCHAIN_SERVICE: &str = "Kestrel Clipboard History";
+/// Separate item for dev builds (ADR-0071): they keep their own history and key.
+const KEYCHAIN_SERVICE: &str = if kestrel_platform::flavor::IS_DEV {
+    "Kestrel Dev Clipboard History"
+} else {
+    "Kestrel Clipboard History"
+};
 const KEYCHAIN_ACCOUNT: &str = "history-key";
 /// Text above this stays in RAM only as a prefix; the full body goes to a blob.
 const INLINE_CAP: usize = 16 * 1024;

@@ -11,7 +11,11 @@ pub type EngineResult<T> = Result<T, String>;
 
 /// Keychain item holding the cloud API key, bound to its provider's origin
 /// (`cloud::bind_key`, ADR-0059).
-pub const KEYCHAIN_SERVICE: &str = "dev.kestrel.voice";
+pub const KEYCHAIN_SERVICE: &str = if kestrel_platform::flavor::IS_DEV {
+    "dev.kestrel.voice.dev"
+} else {
+    "dev.kestrel.voice"
+};
 pub const KEYCHAIN_ACCOUNT: &str = "cloud-api-key";
 
 pub trait Transcriber: Send + Sync {

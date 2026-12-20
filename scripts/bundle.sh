@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# Build dist/Kestrel.app: release binary, Info.plist, icon, licences, code signature
+# Build the app bundle: release binary, Info.plist, icon, licences, code signature
 # (ADR-0022, ADR-0036, ADR-0062).
 #
 #   scripts/bundle.sh [--skip-build] [--zip] [--dmg]
+#
+# Builds "dist/Kestrel Dev.app" (bundle id dev.kestrel.Kestrel.dev, DEV icon, its own data
+# and Keychain items, no auto-update) so it runs next to the installed Kestrel (ADR-0071).
+# KESTREL_FLAVOR=release (set by scripts/release.sh and the release workflow) builds the
+# official dist/Kestrel.app instead.
 #
 #   KESTREL_SIGN_IDENTITY   codesign identity (e.g. "Developer ID Application: …"); default:
 #                           the self-signed "Kestrel Dev" identity (scripts/dev-cert.sh), else ad-hoc
@@ -12,8 +17,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APP=Kestrel BIN=kestrel ID=dev.kestrel.Kestrel
-DIST=dist OUT=dist/Kestrel.app
+BIN=kestrel
+if [[ ${KESTREL_FLAVOR:-} == release ]]; then
+  APP=Kestrel ID=dev.kestrel.Kestrel ICON=AppIcon
+else
+  APP="Kestrel Dev" ID=dev.kestrel.Kestrel.dev ICON=AppIcon-dev
+  export KESTREL_FLAVOR=dev # compiled in (kestrel_platform::flavor)
+fi
+DIST=dist OUT="dist/$APP.app"
 SKIP_BUILD=0 ZIP=0 DMG=0
 for arg in "$@"; do
   case "$arg" in
@@ -44,7 +55,7 @@ BINARY="$TARGET_DIR/release/$BIN"
 
 rm -rf "$OUT"; mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Resources"
 cp "$BINARY" "$OUT/Contents/MacOS/$BIN"
-cp crates/kestrel-app/assets/AppIcon.icns "$OUT/Contents/Resources/AppIcon.icns"
+cp "crates/kestrel-app/assets/$ICON.icns" "$OUT/Contents/Resources/AppIcon.icns"
 # Licences ship inside the app (ADR-0062); regenerate the notices with scripts/notices.sh.
 [[ -f THIRD_PARTY_NOTICES ]] || { echo "missing THIRD_PARTY_NOTICES (run scripts/notices.sh)" >&2; exit 1; }
 mkdir -p "$OUT/Contents/Resources/Licenses"

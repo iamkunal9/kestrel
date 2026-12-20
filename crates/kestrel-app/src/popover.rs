@@ -207,7 +207,12 @@ impl Popover {
                             .justify_center()
                             .child(icon("kestrel", 16., c.on_accent)),
                     )
-                    .child(div().t_title_md().text_color(c.on_surface).child("Kestrel"))
+                    .child(
+                        div()
+                            .t_title_md()
+                            .text_color(c.on_surface)
+                            .child(kestrel_platform::flavor::APP_NAME),
+                    )
                     .child(match status {
                         Some(text) => badge(t, text, Tone::Accent),
                         None => badge(t, "Ready", Tone::Neutral),

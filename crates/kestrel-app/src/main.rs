@@ -105,7 +105,7 @@ fn main() {
             let (picks_tx, picks_rx) = async_channel::unbounded();
             let icon = StatusItem::install(
                 StatusItemConfig {
-                    tooltip: "Kestrel",
+                    tooltip: kestrel_platform::flavor::APP_NAME,
                     icon_svg: kestrel_ui::logo_svg(),
                     active_icon_svg: kestrel_ui::logo_filled_svg(),
                 },

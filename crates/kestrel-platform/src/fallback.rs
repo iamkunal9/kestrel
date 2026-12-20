@@ -9,7 +9,11 @@ pub fn data_dir() -> PathBuf {
     std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default()
-        .join(".kestrel")
+        .join(if crate::flavor::IS_DEV {
+            ".kestrel-dev"
+        } else {
+            ".kestrel"
+        })
 }
 
 pub fn process_sample() -> ProcessSample {

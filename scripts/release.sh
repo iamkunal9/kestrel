@@ -28,8 +28,12 @@ BASE=${KESTREL_RELEASE_URL:-https://github.com/$REPO/releases/download/v$VERSION
 OUT=dist/release
 ZIP=Kestrel-$VERSION.zip
 
+# The official identity: bundle id dev.kestrel.Kestrel, normal icon, updates on (ADR-0071).
+export KESTREL_FLAVOR=release
 scripts/bundle.sh "$@"
 codesign --verify --strict --deep dist/Kestrel.app
+id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' dist/Kestrel.app/Contents/Info.plist)
+[[ $id == dev.kestrel.Kestrel ]] || { echo "release bundle has id $id, expected dev.kestrel.Kestrel" >&2; exit 1; }
 mkdir -p "$OUT"; rm -f "$OUT"/*
 ditto -c -k --keepParent dist/Kestrel.app "$OUT/$ZIP"
 

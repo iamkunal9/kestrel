@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- "Kestrel Dev" icon (ADR-0071): AppIcon.svg plus an amber DEV badge, so a dev build
+       is easy to tell apart from the installed app in Finder, the Dock and System Settings.
+       Source of AppIcon-dev.icns; regenerate with scripts/make-icon.sh. -->
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="#0E0E0F"/>
+  <rect x="102" y="102" width="820" height="820" rx="183" fill="none" stroke="#45474C" stroke-width="4"/>
+  <g transform="translate(512 470) scale(22) translate(-12 -12)" fill="none" stroke="#FFB454"
+     stroke-width="1.8" stroke-linejoin="round">
+    <path d="M4 17L12 4L20 9L13 12L17 20L10 15L4 17Z"/>
+  </g>
+  <rect x="332" y="726" width="360" height="132" rx="66" fill="#FFB454"/>
+  <text x="512" y="826" text-anchor="middle" font-family="Helvetica Neue, Helvetica, Arial"
+        font-weight="bold" font-size="104" letter-spacing="10" fill="#0E0E0F">DEV</text>
+</svg>

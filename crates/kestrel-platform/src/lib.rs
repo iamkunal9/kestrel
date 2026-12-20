@@ -30,9 +30,57 @@ impl std::fmt::Display for PlatformError {
 }
 impl std::error::Error for PlatformError {}
 
+// ---------------------------------------------------------------- build flavour (ADR-0071)
+
+/// Official vs dev build, fixed at compile time. Only `KESTREL_FLAVOR=release` (set by
+/// scripts/release.sh and the release workflow) makes an official build; everything else
+/// (`cargo run`, scripts/bundle.sh) is "Kestrel Dev" with its own bundle id, data, logs,
+/// Keychain items and no auto-update, so it can run next to the installed app.
+pub mod flavor {
+    pub const IS_DEV: bool = !is_release(option_env!("KESTREL_FLAVOR"));
+
+    /// `== Some("release")`, usable in a const (str comparison is not const yet).
+    const fn is_release(v: Option<&str>) -> bool {
+        let Some(v) = v else { return false };
+        let (a, b) = (v.as_bytes(), b"release");
+        if a.len() != b.len() {
+            return false;
+        }
+        let mut i = 0;
+        while i < a.len() {
+            if a[i] != b[i] {
+                return false;
+            }
+            i += 1;
+        }
+        true
+    }
+    /// Shown in the menu bar, popover and menus.
+    pub const APP_NAME: &str = if IS_DEV { "Kestrel Dev" } else { "Kestrel" };
+    pub const BUNDLE_ID: &str = if IS_DEV {
+        "dev.kestrel.Kestrel.dev"
+    } else {
+        "dev.kestrel.Kestrel"
+    };
+    /// Folder name under Application Support, Logs and Caches.
+    pub const DIR_NAME: &str = APP_NAME;
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn only_release_is_official() {
+            assert!(super::is_release(Some("release")));
+            for v in [None, Some(""), Some("dev"), Some("Release"), Some("releases")] {
+                assert!(!super::is_release(v), "{v:?}");
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- paths
 
-/// Per-user data directory (`~/Library/Application Support/Kestrel` on macOS).
+/// Per-user data directory (`~/Library/Application Support/Kestrel` on macOS; `Kestrel Dev`
+/// for dev builds, ADR-0071).
 pub fn data_dir() -> PathBuf {
     imp::data_dir()
 }

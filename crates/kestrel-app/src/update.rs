@@ -85,14 +85,16 @@ fn now_secs() -> u64 {
 
 /// (Re)start the daily background check per the setting. Call at launch and whenever
 /// the setting changes.
+const DEV_NOTE: &str = "Dev builds don't update themselves; the installed Kestrel does";
+
 pub fn schedule(cx: &mut App) {
     // QA hook: check at launch and install whatever is found (end-to-end update test).
     if crate::DEV_HOOKS && std::env::var_os("KESTREL_UPDATE_NOW").is_some() {
         check(true, cx);
     }
     let enabled = settings_ref(cx).is_none_or(|s| s.check_for_updates);
-    if !enabled || os::running_bundle().is_none() {
-        // Bare binaries (cargo run) have nothing to replace.
+    if !enabled || !updatable() {
+        // Bare binaries (cargo run) have nothing to replace; dev builds never update.
         state(cx).schedule = None;
         return;
     }
@@ -111,8 +113,20 @@ pub fn schedule(cx: &mut App) {
 
 /// Look for an update. `user`: started from a button or menu, so failures are shown;
 /// background checks fail quietly (logged).
+/// A bundle with the official identity. Dev builds ("Kestrel Dev", ADR-0071) are signed
+/// differently, so a release could never pass the same-signer check anyway.
+fn updatable() -> bool {
+    !kestrel_platform::flavor::IS_DEV && os::running_bundle().is_some()
+}
+
 pub fn check(user: bool, cx: &mut App) {
     if matches!(phase(cx), Phase::Checking | Phase::Installing(_)) {
+        return;
+    }
+    if kestrel_platform::flavor::IS_DEV {
+        if user {
+            set_phase(Phase::Failed(DEV_NOTE.into()), cx);
+        }
         return;
     }
     if user {
@@ -220,7 +234,9 @@ fn work_dir() -> PathBuf {
     std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default()
-        .join("Library/Caches/Kestrel/update")
+        .join("Library/Caches")
+        .join(kestrel_platform::flavor::DIR_NAME)
+        .join("update")
 }
 
 fn download_and_swap(m: &Manifest, app: &Path) -> Result<(), String> {
@@ -424,10 +440,12 @@ fn on_action(id: &str, cx: &mut App) {
 pub fn settings_row(t: &Theme, cx: &App) -> impl IntoElement + use<> {
     let c = t.colors;
     let enabled = settings_ref(cx).is_none_or(|s| s.check_for_updates);
-    let bundled = os::running_bundle().is_some();
+    let bundled = updatable();
     let failed = matches!(phase(cx), Phase::Failed(_));
     let note = if bundled {
         status_text(cx)
+    } else if kestrel_platform::flavor::IS_DEV {
+        DEV_NOTE.into()
     } else {
         "Only the Kestrel.app bundle can update itself (scripts/bundle.sh)".into()
     };

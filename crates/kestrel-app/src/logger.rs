@@ -109,7 +109,8 @@ pub fn log_dir() -> PathBuf {
     std::env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_default()
-        .join("Library/Logs/Kestrel")
+        .join("Library/Logs")
+        .join(kestrel_platform::flavor::DIR_NAME)
 }
 
 /// Create `dir` owner-only, tightening one left 0755 by an earlier version.
