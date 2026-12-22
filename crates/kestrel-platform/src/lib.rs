@@ -1043,6 +1043,19 @@ pub struct BatteryReading {
     pub percent: u8,
 }
 
+/// The Mac's own "turn display off when idle" delays, in minutes (0 = never). `None` for
+/// a power source this Mac does not have.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DisplaySleep {
+    pub on_battery: Option<u32>,
+    pub on_power: Option<u32>,
+}
+
+/// Reads the display-sleep delays; spawns a process, so call it off the main thread.
+pub fn display_sleep() -> Option<DisplaySleep> {
+    imp::display_sleep()
+}
+
 /// Internal battery state; `None` on Macs without a battery.
 pub fn battery() -> Option<BatteryReading> {
     imp::battery()

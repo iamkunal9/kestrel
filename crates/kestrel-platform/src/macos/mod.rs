@@ -27,7 +27,7 @@ pub mod watch;
 pub use displays::{active_display, displays};
 pub use metrics::process_sample;
 pub use power::AwakeAssertion;
-pub use power::{PowerSourceWatch, battery};
+pub use power::{PowerSourceWatch, battery, display_sleep};
 pub use status_item::StatusItem;
 pub use status_item::set_active as set_status_item_active;
 pub use status_item::system_accent;

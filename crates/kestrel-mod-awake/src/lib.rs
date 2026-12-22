@@ -15,7 +15,7 @@ pub use triggers::{AppSet, BatteryGuard, Download, DownloadWatch, Transition, is
 use gpui::{AnyElement, App, AppContext, Global, Priority, Task, Window};
 use kestrel_module_api::{Command, Module, settings, update_settings};
 use kestrel_platform::{
-    AppEvent, AppWatch, AwakeAssertion, AwakeMode, BatteryReading, PowerSourceWatch,
+    AppEvent, AppWatch, AwakeAssertion, AwakeMode, BatteryReading, DisplaySleep, PowerSourceWatch,
 };
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -223,6 +223,8 @@ fn parse_minutes(s: &str) -> Option<u32> {
 #[serde(default)]
 pub struct AwakeSettings {
     pub default_preset: Preset,
+    /// Let the display (and keyboard backlight) turn off after the Mac's own idle delay
+    /// while a session keeps the system awake.
     pub allow_display_sleep: bool,
     /// Custom session in `Preset::spec` form, e.g. `"2h"` or `"until 18:00"`.
     pub custom: String,
@@ -339,6 +341,50 @@ pub(crate) fn set_closed_lid(on: bool, cx: &mut App) {
     begin(st.reason, left, cx);
 }
 
+/// Let the display sleep when idle, or hold it on; a running session follows at once.
+pub(crate) fn set_allow_display_sleep(on: bool, cx: &mut App) {
+    set_awake_settings(cx, |s| s.allow_display_sleep = on);
+    let Some(s) = cx.default_global::<AwakeState>().session.as_mut() else {
+        return;
+    };
+    s.wants_display = !on;
+    if on {
+        s.display = None;
+    } else if s.display.is_none() {
+        match AwakeAssertion::acquire(AwakeMode::DisplayOnly, ASSERTION_NAME) {
+            Ok(a) => s.display = Some(a),
+            Err(e) => {
+                log::warn!("keep awake: {e}");
+                set_notice(e.to_string(), cx);
+            }
+        }
+    }
+}
+
+/// When the screen turns off, in the Mac's own terms (`None` = not known yet).
+pub(crate) fn display_sleep_note(delays: Option<DisplaySleep>) -> String {
+    let after = |m: u32, source: &str| match m {
+        0 => format!("never {source}"),
+        m => format!("after {m} min {source}"),
+    };
+    let Some(d) = delays else {
+        return "Screen and keyboard light follow your Mac's own display setting".into();
+    };
+    match (d.on_battery, d.on_power) {
+        (None | Some(0), None | Some(0)) => {
+            "Your Mac is set to never turn the display off; change that in System Settings".into()
+        }
+        (Some(b), Some(p)) => format!(
+            "Screen and keyboard light turn off {}, {}",
+            after(b, "on battery"),
+            after(p, "on power")
+        ),
+        (Some(m), None) | (None, Some(m)) => {
+            format!("Screen and keyboard light turn off after {m} min")
+        }
+    }
+}
+
 /// Restore the session saved at quit, if the setting allows and it has not ended.
 fn resume_saved(cx: &mut App) {
     let prefs = awake_settings(cx);
@@ -396,6 +442,8 @@ struct AwakeState {
     /// Last battery reading for rendering (`None` until read): refreshed off the main
     /// thread when the pane opens and on every power-source event (ADR-0050).
     battery: Option<Option<BatteryReading>>,
+    /// The Mac's display-sleep delays, read when the pane opens.
+    display_sleep: Option<DisplaySleep>,
 }
 
 impl Global for AwakeState {}
@@ -830,9 +878,30 @@ pub fn refresh_battery(cx: &mut App) {
     .detach();
 }
 
+pub(crate) fn display_sleep_for_ui(cx: &App) -> Option<DisplaySleep> {
+    cx.try_global::<AwakeState>().and_then(|s| s.display_sleep)
+}
+
+fn refresh_display_sleep(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let delays = cx
+            .background_spawn(async { kestrel_platform::display_sleep() })
+            .await;
+        cx.update(|cx| {
+            let state = cx.default_global::<AwakeState>();
+            if state.display_sleep != delays {
+                state.display_sleep = delays;
+                cx.refresh_windows();
+            }
+        });
+    })
+    .detach();
+}
+
 /// The settings pane opened: refresh what it shows from the OS, off the main thread.
 pub(crate) fn pane_opened(cx: &mut App) {
     refresh_battery(cx);
+    refresh_display_sleep(cx);
     lid::refresh(cx);
     warm_display_names(awake_settings(cx).watched_apps, cx);
 }
@@ -1133,6 +1202,24 @@ mod tests {
         assert_eq!(timed.remaining(400), Some(Some(Duration::from_secs(600))));
         assert_eq!(timed.remaining(1_000), None);
         assert_eq!(timed.remaining(2_000), None);
+    }
+
+    #[test]
+    fn display_sleep_note_uses_the_macs_own_delays() {
+        let note = |b, p| {
+            display_sleep_note(Some(DisplaySleep {
+                on_battery: b,
+                on_power: p,
+            }))
+        };
+        assert_eq!(
+            note(Some(2), Some(10)),
+            "Screen and keyboard light turn off after 2 min on battery, after 10 min on power"
+        );
+        assert!(note(Some(2), Some(0)).ends_with("never on power"));
+        assert!(note(None, Some(5)).ends_with("after 5 min"));
+        assert!(note(Some(0), Some(0)).contains("never turn the display off"));
+        assert!(note(None, Some(0)).contains("never turn the display off"));
     }
 
     #[test]

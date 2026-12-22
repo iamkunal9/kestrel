@@ -13,7 +13,7 @@
 
 ## What it does
 
-- **Keep awake** — for 15 min, an hour, forever, while an app runs or a download finishes. Optional closed-lid mode turns the screen off and keeps working.
+- **Keep awake** — for 15 min, an hour, forever, while an app runs or a download finishes. The screen can still turn off when idle to save power, and optional closed-lid mode keeps working with the lid shut.
 - **Screenshots** — area or full screen, annotate, pin, copy text or QR codes (Apple Vision, on-device). Can blur API keys and emails before you share.
 - **Dictation** — hold <kbd>fn</kbd>, speak, let go: the text is pasted where you type. Apple's on-device engine, offline Parakeet / Cohere models, or your own OpenAI-compatible key.
 - **Clipboard history** — text, links, images and files, searchable, pinnable, encrypted on disk. Password-manager copies are never written to disk.

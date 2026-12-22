@@ -1,6 +1,6 @@
 //! Keep Awake via IOKit power assertions (raw FFI, ~40 LOC; ADR-0017).
 
-use crate::{AwakeMode, PlatformError};
+use crate::{AwakeMode, DisplaySleep, PlatformError};
 use core_foundation::base::TCFType;
 use core_foundation::string::{CFString, CFStringRef};
 
@@ -69,6 +69,42 @@ impl Drop for AwakeAssertion {
         }
         log::info!("keep awake released");
     }
+}
+
+/// Display-sleep delays from `pmset -g custom` (no admin rights).
+pub fn display_sleep() -> Option<DisplaySleep> {
+    let out = std::process::Command::new("/usr/bin/pmset")
+        .args(["-g", "custom"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let delays = parse_display_sleep(&String::from_utf8_lossy(&out.stdout));
+    (delays != DisplaySleep::default()).then_some(delays)
+}
+
+fn parse_display_sleep(pmset: &str) -> DisplaySleep {
+    let mut found = DisplaySleep::default();
+    let mut battery = None;
+    for line in pmset.lines() {
+        match line.trim() {
+            "Battery Power:" => battery = Some(true),
+            "AC Power:" => battery = Some(false),
+            // Another source, e.g. "UPS Power:".
+            l if l.ends_with(':') => battery = None,
+            l => {
+                let mut parts = l.split_whitespace();
+                if parts.next() == Some("displaysleep") {
+                    let minutes = parts.next().and_then(|v| v.parse().ok());
+                    match battery {
+                        Some(true) => found.on_battery = minutes,
+                        Some(false) => found.on_power = minutes,
+                        None => {}
+                    }
+                }
+            }
+        }
+    }
+    found
 }
 
 // ---- power sources (battery guard; event-driven, no polling)
@@ -183,5 +219,32 @@ impl Drop for PowerSourceWatch {
             drop(Box::from_raw(self.ctx));
         }
         log::info!("battery guard disarmed");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_display_sleep_per_power_source() {
+        let laptop = "Battery Power:\n displaysleep         2\n sleep                1\n\
+                      AC Power:\n sleep                1\n displaysleep         0\n\
+                      UPS Power:\n displaysleep         7\n";
+        assert_eq!(
+            parse_display_sleep(laptop),
+            DisplaySleep {
+                on_battery: Some(2),
+                on_power: Some(0),
+            }
+        );
+        assert_eq!(
+            parse_display_sleep("AC Power:\n displaysleep 10 (display sleep prevented by x)\n"),
+            DisplaySleep {
+                on_battery: None,
+                on_power: Some(10),
+            }
+        );
+        assert_eq!(parse_display_sleep(""), DisplaySleep::default());
     }
 }

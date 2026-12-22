@@ -33,6 +33,10 @@ impl AwakeAssertion {
     }
 }
 
+pub fn display_sleep() -> Option<DisplaySleep> {
+    None
+}
+
 pub struct StatusItem;
 impl StatusItem {
     pub fn anchor(&self) -> Option<StatusClick> {

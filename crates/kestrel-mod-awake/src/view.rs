@@ -1,8 +1,9 @@
 //! Popover card and settings pane (designs: QuipBarMenuPopover, QuipBarSettingsKeepAwake).
 
 use crate::{
-    Preset, Reason, add_watched_app, app_trigger_state, awake_settings, display_name, is_cli,
-    notice, set_awake_settings, start, start_download_picker, status, status_text, toggle,
+    Preset, Reason, add_watched_app, app_trigger_state, awake_settings, display_name,
+    display_sleep_for_ui, display_sleep_note, is_cli, notice, set_allow_display_sleep,
+    set_awake_settings, start, start_download_picker, status, status_text, toggle,
 };
 use gpui::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -26,7 +27,9 @@ pub fn card_view(_window: &mut Window, cx: &mut App) -> AnyElement {
     let t = Theme::get(cx);
     let current = status(cx);
     let active_preset = manual(cx);
-    let custom = awake_settings(cx).custom_preset();
+    let prefs = awake_settings(cx);
+    let custom = prefs.custom_preset();
+    let screen_off = prefs.allow_display_sleep;
     let chips = Preset::QUICK.into_iter().chain([custom]);
     card(&t)
         .child(
@@ -72,6 +75,19 @@ pub fn card_view(_window: &mut Window, cx: &mut App) -> AnyElement {
                     .t_mono_sm()
                     .on_click(move |_, _, cx| toggle(p, cx))
                 })),
+        )
+        .child(
+            div()
+                .id("awake-card-display-sleep")
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(space::XS)
+                .pt(space::XS)
+                .cursor_pointer()
+                .on_click(move |_, _, cx| set_allow_display_sleep(!screen_off, cx))
+                .child(muted(&t, "Turn screen off when idle"))
+                .child(checkbox(&t, screen_off, true)),
         )
         .into_any_element()
 }
@@ -350,15 +366,17 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                         .id("awake-display-sleep")
                         .cursor_pointer()
                         .on_click(|_, _, cx| {
-                            set_awake_settings(cx, |s| {
-                                s.allow_display_sleep = !s.allow_display_sleep
-                            })
+                            let on = !awake_settings(cx).allow_display_sleep;
+                            set_allow_display_sleep(on, cx)
                         })
                         .child(rule_row(
                             &t,
                             true,
-                            "Allow display to sleep while keeping system awake",
-                            vec![muted(&t, "Applies to the next session").into_any_element()],
+                            "Turn the screen off when idle, keep the Mac working",
+                            vec![
+                                muted(&t, display_sleep_note(display_sleep_for_ui(cx)))
+                                    .into_any_element(),
+                            ],
                             checkbox(&t, prefs.allow_display_sleep, true),
                         )),
                 )
