@@ -1559,8 +1559,8 @@ impl Module for ClipboardModule {
         stop(cx);
     }
 
-    fn card(&self, window: &mut Window, cx: &mut App) -> AnyElement {
-        view::card_view(window, cx)
+    fn panel_opened(&self, window: &Window, cx: &mut App) {
+        note_popover(window, cx);
     }
 
     fn settings_pane(&self, window: &mut Window, cx: &mut App) -> AnyElement {

@@ -107,6 +107,17 @@ pub use kestrel_platform::Permission;
 
 /// Implemented by every feature module. Only `id`, `name`, `icon`, `card` and
 /// `settings_pane` are required; everything else has a do-nothing default.
+/// An action in the menu-bar panel's strip.
+#[derive(Clone, Copy)]
+pub struct Tile {
+    pub id: &'static str,
+    pub icon: &'static str,
+    pub label: &'static str,
+    /// In progress right now (e.g. dictating).
+    pub live: bool,
+    pub run: fn(&mut App),
+}
+
 pub trait Module: 'static {
     /// Stable id used for settings keys and feed items, e.g. `"awake"`.
     fn id(&self) -> &'static str;
@@ -129,12 +140,20 @@ pub trait Module: 'static {
     /// relaunch or a logout: end anything meant to survive only those (ADR-0066).
     fn quit_requested(&self, _cx: &mut App) {}
 
-    /// The module's card in the popover's 2×2 deck. Rendered only while the popover is open.
-    fn card(&self, window: &mut Window, cx: &mut App) -> AnyElement;
-    /// Whether the module has a popover card at all (a module with its own window, like
-    /// the launcher, may not). `card` is not called when this is false.
-    fn has_card(&self) -> bool {
-        true
+    /// The menu-bar panel just opened: refresh what it is about to show.
+    fn panel_opened(&self, _window: &Window, _cx: &mut App) {}
+    /// The module's own group at the top of the menu-bar panel, for a tool whose state
+    /// people open the panel to see (ADR-0077). Rendered only while the panel is open.
+    fn card(&self, _window: &mut Window, _cx: &mut App) -> Option<AnyElement> {
+        None
+    }
+    /// Height of [`Module::card`] right now (0 without one), so the panel can size itself.
+    fn card_height(&self, _cx: &App) -> f32 {
+        0.
+    }
+    /// One-tap actions for the panel's strip. Keep them few: four fit.
+    fn tiles(&self, _cx: &App) -> Vec<Tile> {
+        Vec::new()
     }
     /// The module's pane in the settings window. Rendered only while settings are open.
     fn settings_pane(&self, window: &mut Window, cx: &mut App) -> AnyElement;

@@ -18,7 +18,7 @@ impl Filter {
 
     pub fn label(self) -> &'static str {
         match self {
-            Filter::All => "All",
+            Filter::All => "Everything",
             Filter::Apps => "Apps",
             Filter::Files => "Files & Folders",
             Filter::Kestrel => "Kestrel",
@@ -109,6 +109,52 @@ impl Row {
     }
 }
 
+/// What can be done with a row (↵ does the first; ⌘K lists them all).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Open,
+    Reveal,
+    CopyPath,
+    CopyName,
+    /// Run a Kestrel command.
+    Run,
+}
+
+impl Action {
+    pub fn of(row: Row) -> &'static [Action] {
+        match row {
+            Row::Hit(_) => &[
+                Action::Open,
+                Action::Reveal,
+                Action::CopyPath,
+                Action::CopyName,
+            ],
+            Row::Command(_) => &[Action::Run],
+            Row::Header(_) => &[],
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Action::Open => "Open",
+            Action::Reveal => "Show in Finder",
+            Action::CopyPath => "Copy Path",
+            Action::CopyName => "Copy Name",
+            Action::Run => "Run Command",
+        }
+    }
+
+    /// Its shortcut in the launcher ("" = only in the menu).
+    pub fn keys(self) -> &'static str {
+        match self {
+            Action::Open | Action::Run => "↵",
+            Action::Reveal => "⌘↵",
+            Action::CopyPath => "⇧⌘C",
+            Action::CopyName => "",
+        }
+    }
+}
+
 /// Group hits (best first, as the engine returned them) and commands into sections in the
 /// order Applications, Files & Folders, Kestrel Commands, narrowed by `filter`.
 pub fn layout(kinds: &[HitKind], commands: usize, filter: Filter, caps: Caps) -> Vec<Row> {
@@ -170,25 +216,6 @@ pub fn step(selected: usize, down: bool, count: usize) -> usize {
     }
 }
 
-/// "1.2 KB" style size for a file row.
-pub fn size_label(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    if bytes < 1000 {
-        return format!("{bytes} B");
-    }
-    let mut v = bytes as f64;
-    let mut u = 0;
-    while v >= 1000.0 && u < UNITS.len() - 1 {
-        v /= 1000.0;
-        u += 1;
-    }
-    if v < 10.0 {
-        format!("{v:.1} {}", UNITS[u])
-    } else {
-        format!("{v:.0} {}", UNITS[u])
-    }
-}
-
 /// `path` with the home folder shortened to `~`.
 pub fn tilde(path: &std::path::Path, home: &std::path::Path) -> String {
     match path.strip_prefix(home) {
@@ -202,6 +229,14 @@ pub fn tilde(path: &std::path::Path, home: &std::path::Path) -> String {
 mod tests {
     use super::*;
     use HitKind::*;
+
+    #[test]
+    fn enter_does_the_first_action() {
+        assert_eq!(Action::of(Row::Hit(0))[0], Action::Open);
+        assert!(Action::of(Row::Hit(0)).contains(&Action::Reveal));
+        assert_eq!(Action::of(Row::Command(3)), [Action::Run]);
+        assert!(Action::of(Row::Header(Section::Apps)).is_empty());
+    }
 
     #[test]
     fn groups_in_section_order_whatever_the_ranking() {
@@ -267,9 +302,6 @@ mod tests {
 
     #[test]
     fn labels() {
-        assert_eq!(size_label(512), "512 B");
-        assert_eq!(size_label(2_100), "2.1 KB");
-        assert_eq!(size_label(34_000_000), "34 MB");
         let home = std::path::Path::new("/Users/u");
         assert_eq!(tilde(&home.join("a/b.txt"), home), "~/a/b.txt");
         assert_eq!(tilde(home, home), "~");

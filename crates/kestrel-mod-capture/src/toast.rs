@@ -7,8 +7,8 @@ use gpui::{
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, point,
     px, size,
 };
-use kestrel_ui::components::icon_tile;
-use kestrel_ui::theme::{HAIRLINE, radius, space};
+use kestrel_ui::components::{icon_tile, panel};
+use kestrel_ui::theme::{chrome, radius, space};
 use kestrel_ui::{Theme, Typography};
 use std::time::Duration;
 
@@ -49,7 +49,7 @@ pub fn show(
     let n = shown.lines().count() as f32;
     // Padding + title row + one mono line (14 px, DESIGN.md mono-sm) per body line.
     let height =
-        f32::from(space::MD) * 2. + 22. + 14. * n + if n > 0. { f32::from(space::XS) } else { 0. };
+        f32::from(space::MD) * 2. + 20. + 17. * n + if n > 0. { f32::from(space::XS) } else { 0. };
     let title = title.into();
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds {
@@ -70,7 +70,8 @@ pub fn show(
         is_minimizable: false,
         ..Default::default()
     };
-    let opening = cx.open_window(options, move |_, cx| {
+    let opening = cx.open_window(options, move |window, cx| {
+        kestrel_module_api::shell::glass_panel(window, radius::PANEL, Theme::get(cx).is_dark);
         cx.new(|cx| {
             let timer = cx.spawn(async move |this, cx| {
                 cx.background_executor()
@@ -110,19 +111,14 @@ impl Render for Toast {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = Theme::get(cx);
         let c = t.colors;
-        div()
+        panel(&t)
             .id("capture-toast")
-            .size_full()
-            .flex()
-            .gap(space::SM)
+            .flex_row()
+            .gap(px(10.))
             .p(space::MD)
-            .rounded(radius::LG)
-            .border(HAIRLINE)
-            .border_color(c.outline_variant)
-            .bg(c.surface_container_low)
             .cursor_pointer()
             .on_click(|_, window, _| window.remove_window())
-            .child(icon_tile(&t, self.icon, 24., true))
+            .child(icon_tile(&t, self.icon, chrome::TILE_MD))
             .child(
                 div()
                     .flex_1()
@@ -132,14 +128,14 @@ impl Render for Toast {
                     .gap(px(2.))
                     .child(
                         div()
-                            .t_title_md()
+                            .t_label_lg()
                             .text_color(c.on_surface)
                             .truncate()
                             .child(self.title.clone()),
                     )
                     .children(self.body.lines().map(|line| {
                         div()
-                            .t_mono_sm()
+                            .t_body_sm()
                             .text_color(c.on_surface_variant)
                             .truncate()
                             .child(line.to_owned())

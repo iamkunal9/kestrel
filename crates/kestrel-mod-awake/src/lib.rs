@@ -1002,8 +1002,12 @@ impl Module for AwakeModule {
         }
     }
 
-    fn card(&self, window: &mut Window, cx: &mut App) -> AnyElement {
-        view::card_view(window, cx)
+    fn card(&self, _: &mut Window, cx: &mut App) -> Option<AnyElement> {
+        Some(view::card_view(cx))
+    }
+
+    fn card_height(&self, cx: &App) -> f32 {
+        view::card_height(status(cx).is_some())
     }
 
     fn settings_pane(&self, window: &mut Window, cx: &mut App) -> AnyElement {

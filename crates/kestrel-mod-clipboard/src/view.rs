@@ -1,8 +1,8 @@
 //! Popover card and settings pane (designs: QuipBarMenuPopover, QuipBarSettingsClipboard).
 
 use crate::{
-    ClipboardSettings, IgnoredApp, Storage, clear, clip_settings, is_paused, note_popover,
-    overview, quick, retry_storage, set_clip_settings, set_paused, shortcut_label,
+    ClipboardSettings, IgnoredApp, Storage, clear, clip_settings, is_paused, overview,
+    retry_storage, set_clip_settings, set_paused, shortcut_label,
 };
 use gpui::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -12,71 +12,13 @@ use kestrel_module_api::shell;
 use kestrel_platform::clipboard::Access;
 use kestrel_platform::{Permission, permissions};
 use kestrel_ui::components::{
-    ButtonKind, Tone, badge, button, card, checkbox, icon_tile, keycap, list_group, list_row,
-    muted, pane_header, section_title,
+    ButtonKind, Tone, badge, button, card, list_group, list_row, muted, pane_header, section_title,
+    switch,
 };
 use kestrel_ui::theme::space;
 use kestrel_ui::{Theme, Typography};
 
-pub fn card_view(window: &mut Window, cx: &mut App) -> AnyElement {
-    note_popover(window, cx);
-    let t = Theme::get(cx);
-    let c = t.colors;
-    let o = overview(cx);
-    let summary = match (&o.storage, o.access, o.paused) {
-        (_, Access::AlwaysDeny, _) => "Access denied in Privacy".to_owned(),
-        (Storage::Loading, ..) => "Loading history…".to_owned(),
-        (_, _, true) => format!("Paused · {} clips", o.count),
-        _ => format!("{} clips · {} pinned", o.count, o.pinned),
-    };
-    card(&t)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(space::XS)
-                        .child(icon_tile(&t, "clipboard", 24., o.paused))
-                        .child(
-                            div()
-                                .t_title_md()
-                                .text_color(c.on_surface)
-                                .child("Clipboard"),
-                        ),
-                )
-                .child(keycap(&t, shortcut_label(cx))),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .pt(space::XS)
-                .gap(space::XS)
-                .child(muted(&t, summary).min_w_0().truncate())
-                .child(
-                    div()
-                        .id("clipboard-filter")
-                        .flex_none()
-                        .t_label_sm()
-                        .text_color(c.action)
-                        .cursor_pointer()
-                        .hover(|s| s.opacity(0.8))
-                        .child("Filter")
-                        .on_click(|_, _, cx| {
-                            shell::close_popover(cx);
-                            quick::open(cx);
-                        }),
-                ),
-        )
-        .into_any_element()
-}
-
-/// A clickable list row with a label, optional note and a checkbox.
+/// A clickable list row with a label, optional note and a switch.
 fn toggle_row(
     t: &Theme,
     id: &'static str,
@@ -105,7 +47,7 @@ fn toggle_row(
                         )
                         .children(note.map(|n| muted(t, n))),
                 )
-                .child(checkbox(t, checked, true)),
+                .child(switch(t, checked, true)),
         )
 }
 
@@ -133,7 +75,7 @@ fn stat_card(
                 .gap(space::XS)
                 .child(
                     div()
-                        .t_mono_sm()
+                        .t_body_sm()
                         .text_color(c.on_surface_variant)
                         .child(used),
                 )
@@ -254,7 +196,7 @@ pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
         .child(stat_card(
             &t,
             "clip-ram",
-            "RAM Ceiling",
+            "Memory Limit",
             format!("{ram_mb:.1} MB"),
             format!("{used_mb:.2} MB used"),
             |s, d| step_u32(&mut s.ram_ceiling_kb, d, 1024, 1024, 16 * 1024),
@@ -405,7 +347,7 @@ pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
                     .gap(space::SM)
                     .child(
                         div()
-                            .t_mono_sm()
+                            .t_body_sm()
                             .text_color(c.on_surface_variant)
                             .child(app.bundle_id.clone()),
                     )
@@ -469,14 +411,11 @@ pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
         .child(pane_header(
             &t,
             "Clipboard",
-            "Ring-buffer history, plain-text paste rules, and password-manager exclusions.",
-            Some(
-                badge(&t, format!("{} Stack", shortcut_label(cx)), Tone::Neutral)
-                    .into_any_element(),
-            ),
+            "What Kestrel remembers when you copy, and how it pastes.",
+            Some(badge(&t, shortcut_label(cx), Tone::Neutral).into_any_element()),
         ))
         .when_some(o.notice.clone(), |d, n: SharedString| d.child(muted(&t, n)))
-        .child(section_title(&t, "Ring Buffer & Memory"))
+        .child(section_title(&t, "Limits"))
         .child(stats)
         .child(section_title(&t, "Paste & Formatting"))
         .child(formatting)

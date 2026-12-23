@@ -525,6 +525,30 @@ pub mod permissions {
     }
 }
 
+// ---------------------------------------------------------------- glass panels (ADR-0076)
+
+/// What sits behind a panel's own tint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelBacking {
+    /// Liquid Glass (macOS 26 and later).
+    Glass,
+    /// Behind-window blur (macOS 14 and 15).
+    Blur,
+    /// Nothing: the panel must paint itself opaque.
+    Solid,
+}
+
+/// Put glass with `radius` corners under a transparent window's content. `ns_view` as in
+/// `configure_overlay`. Call once, on the main thread, right after the window is created.
+pub fn attach_glass(ns_view: *mut std::ffi::c_void, radius: f32, dark: bool) -> PanelBacking {
+    imp::glass::attach(ns_view, radius, dark)
+}
+
+/// Whether panels should be solid: Reduce Transparency or Increase Contrast is on.
+pub fn reduce_transparency() -> bool {
+    imp::glass::reduce_transparency()
+}
+
 // ---------------------------------------------------------------- overlay windows
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

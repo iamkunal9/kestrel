@@ -3,7 +3,7 @@
 //! (OpenAI-compatible)" (ADR-0032).
 
 use crate::dictation::{self, DownloadView, KeyState};
-use crate::engine::{KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE, engine_label};
+use crate::engine::{KEYCHAIN_ACCOUNT, KEYCHAIN_SERVICE};
 use crate::models::{self, CATALOG};
 use crate::settings::{
     DEFAULT_BASE_URL, DEFAULT_CLOUD_MODEL, EngineKind, VoiceSettings, set_voice_settings,
@@ -18,8 +18,8 @@ use gpui::{
 use kestrel_module_api::shell;
 use kestrel_platform::{Permission, permissions, voice};
 use kestrel_ui::components::{
-    ButtonKind, Tone, badge, button, card, checkbox, choice_card, icon_tile, keycap, list_group,
-    list_row, muted, pane_header, section_title,
+    ButtonKind, Tone, badge, button, choice_card, keycap, list_group, list_row, muted, pane_header,
+    section_title, switch,
 };
 use kestrel_ui::text_field::TextField;
 use kestrel_ui::theme::space;
@@ -31,63 +31,6 @@ fn shortcut_label(cx: &App) -> String {
     shell::hotkey_label(TOGGLE_HOTKEY, cx).unwrap_or_else(|| {
         kestrel_platform::Chord::parse(TOGGLE_DEFAULT).map_or_else(String::new, |c| c.label())
     })
-}
-
-pub fn card_view(_window: &mut Window, cx: &mut App) -> AnyElement {
-    let t = Theme::get(cx);
-    let c = t.colors;
-    let s = voice_settings(cx);
-    let busy = dictation::is_busy(cx);
-    let listening = dictation::is_listening(cx);
-    let key = if s.hold_fn {
-        "fn".to_owned()
-    } else {
-        shortcut_label(cx)
-    };
-    card(&t)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(space::XS)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(space::XS)
-                        .child(icon_tile(&t, "mic", 24., true))
-                        .child(div().t_title_md().text_color(c.on_surface).child("Voice")),
-                )
-                .child(keycap(&t, key)),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(space::XS)
-                .pt(space::XS)
-                .child(div().min_w_0().truncate().child(muted(
-                    &t,
-                    dictation::status_text(cx).unwrap_or_else(|| engine_label(&s)),
-                )))
-                .child(
-                    div()
-                        .id("voice-dictate")
-                        .flex_none()
-                        .t_label_sm()
-                        .text_color(c.action)
-                        .cursor_pointer()
-                        .when(busy && !listening, |d| d.opacity(0.5))
-                        .child(if listening { "Stop" } else { "Dictate" })
-                        .on_click(|_, _, cx| {
-                            shell::close_popover(cx);
-                            dictation::toggle(cx);
-                        }),
-                ),
-        )
-        .into_any_element()
 }
 
 // ------------------------------------------------------------------ settings pane
@@ -307,7 +250,7 @@ fn check_row(
                         .child(div().t_body_md().text_color(c.on_surface).child(label))
                         .children(note.map(|n| muted(t, n))),
                 )
-                .child(checkbox(t, checked, enabled)),
+                .child(switch(t, checked, enabled)),
         )
 }
 
@@ -341,7 +284,7 @@ fn model_action(
                 .gap(space::SM)
                 .child(
                     div()
-                        .t_mono_sm()
+                        .t_body_sm()
                         .text_color(c.on_surface_variant)
                         .child(format!("{pct:.0}%")),
                 )
@@ -554,7 +497,7 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                     .child(div().t_title_md().text_color(c.on_surface).child(spec.name))
                     .child(
                         div()
-                            .t_mono_sm()
+                            .t_body_sm()
                             .text_color(c.on_surface_variant)
                             .child(format!(
                                 "{} · {}",
@@ -666,7 +609,7 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                         .items_center()
                         .justify_between()
                         .child(section_title(&t, "On-Device Models"))
-                        .child(div().t_mono_sm().text_color(c.on_surface_variant).child(models_dir_label())),
+                        .child(div().t_body_sm().text_color(c.on_surface_variant).child(models_dir_label())),
                 )
                 .child(model_rows)
                 .when(!LOCAL_BUILT, |d| {

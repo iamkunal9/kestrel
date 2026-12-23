@@ -5,7 +5,7 @@
 //! drawn with `Entity::cached`, so the 2 s telemetry tick in the sidebar footer does not
 //! rebuild the pane (ADR-0048).
 
-use crate::telemetry::{TelemetryFormat, TelemetryModel, TelemetryText};
+use crate::telemetry::{TelemetryModel, TelemetryText};
 use gpui::{
     App, AppContext, Bounds, Context, Entity, Global, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, StatefulInteractiveElement, StyleRefinement, Styled,
@@ -15,14 +15,14 @@ use gpui::{
 use kestrel_core::settings::Appearance;
 use kestrel_module_api::{ModuleRegistry, set_module_enabled, settings_ref, update_settings};
 use kestrel_ui::components::{
-    Tone, badge, checkbox, icon, keycap, list_group, list_row, muted, pane_header, section_title,
-    segmented,
+    Tone, badge, keycap, list_group, list_row, muted, pane_header, section_title, segmented,
+    switch, tool_tile,
 };
-use kestrel_ui::theme::{HAIRLINE, radius, space};
+use kestrel_ui::theme::{HAIRLINE, chrome, radius, space};
 use kestrel_ui::{Theme, Typography};
 
 const GENERAL: &str = "general";
-const SIDEBAR_W: f32 = 220.;
+const SIDEBAR_W: f32 = 210.;
 
 #[derive(Default)]
 struct SettingsState(Option<WindowHandle<SettingsWindow>>);
@@ -116,7 +116,7 @@ impl SettingsWindow {
         kestrel_module_api::permissions::refresh_permissions(cx);
         crate::login_item::refresh(cx);
         let model = cx.new(|cx| TelemetryModel::new(window, cx));
-        let telemetry = cx.new(|cx| TelemetryText::new(model, TelemetryFormat::MemCpu, cx));
+        let telemetry = cx.new(|cx| TelemetryText::new(model, cx));
         let content = cx.new(|cx| {
             let focus = cx.focus_handle();
             window.focus(&focus, cx);
@@ -177,17 +177,15 @@ impl SettingsWindow {
                             .id(SharedString::from(format!("nav-{id}")))
                             .flex()
                             .items_center()
-                            .gap(space::SM)
+                            .gap(px(10.))
                             .px(space::SM)
-                            .py(px(7.))
-                            .rounded(radius::DEFAULT)
+                            .py(px(5.))
+                            .rounded(radius::MD)
                             .cursor_pointer()
                             .t_label_lg()
-                            .when(active, |d| d.bg(c.accent).text_color(c.on_accent))
-                            .when(!active, |d| {
-                                d.text_color(c.on_surface)
-                                    .hover(|s| s.bg(c.surface_container_high))
-                            })
+                            .when(active, |d| d.bg(c.surface_container_high))
+                            .text_color(c.on_surface)
+                            .when(!active, |d| d.hover(|s| s.bg(c.surface_container)))
                             .when(!enabled, |d| d.opacity(0.5))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let target = target.clone();
@@ -196,15 +194,7 @@ impl SettingsWindow {
                                     cx.notify();
                                 });
                             }))
-                            .child(icon(
-                                icon_name,
-                                16.,
-                                if active {
-                                    c.on_accent
-                                } else {
-                                    c.on_surface_variant
-                                },
-                            ))
+                            .child(tool_tile(icon_name, chrome::TILE_SM))
                             .child(label)
                     })),
             )
@@ -213,23 +203,8 @@ impl SettingsWindow {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .p(space::SM)
-                    .rounded(radius::DEFAULT)
-                    .border(HAIRLINE)
-                    .border_color(c.outline_variant)
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .t_body_sm()
-                            .text_color(c.on_surface)
-                            .child("Rust + GPUI")
-                            .child(
-                                div()
-                                    .t_mono_sm()
-                                    .child(concat!("v", env!("CARGO_PKG_VERSION"))),
-                            ),
-                    )
+                    .px(space::SM)
+                    .child(muted(t, concat!("Kestrel ", env!("CARGO_PKG_VERSION"))))
                     .child(self.telemetry.clone()),
             )
     }
@@ -294,7 +269,7 @@ impl SettingsContent {
             .child(pane_header(
                 t,
                 "General",
-                "Startup behavior, global command deck hotkey, appearance and modules.",
+                "Shortcuts, permissions, appearance and which tools are on.",
                 Some(
                     badge(t, concat!("v", env!("CARGO_PKG_VERSION")), Tone::Neutral)
                         .into_any_element(),
@@ -343,11 +318,11 @@ impl SettingsContent {
                                 "Use system accent colour",
                                 Some("Off: neutral graphite. On: selection and buttons follow System Settings › Appearance"),
                             )
-                            .child(checkbox(t, s.use_system_accent, true)),
+                            .child(switch(t, s.use_system_accent, true)),
                         ),
                 ),
             )
-            .child(section_title(t, "System & Menu Bar"))
+            .child(section_title(t, "System"))
             .child(
                 list_group(t)
                     .child(
@@ -360,10 +335,10 @@ impl SettingsContent {
                             .child(
                                 row(
                                     true,
-                                    "Show live CPU and RAM telemetry in popover header",
-                                    Some("Also in this sidebar; sampled only while the window is focused"),
+                                    "Show Kestrel's own CPU and memory use",
+                                    Some("In this sidebar; measured only while Settings is open"),
                                 )
-                                .child(checkbox(
+                                .child(switch(
                                     t,
                                     s.show_metrics,
                                     true,
@@ -373,7 +348,7 @@ impl SettingsContent {
                     .child(crate::login_item::row(t, false, cx))
                     .child(crate::update::settings_row(t, cx)),
             )
-            .child(section_title(t, "Modules"))
+            .child(section_title(t, "Tools"))
             .child(
                 list_group(t).children(modules.iter().enumerate().map(|(i, m)| {
                     let id = m.id();
@@ -389,7 +364,7 @@ impl SettingsContent {
                                         .flex()
                                         .items_center()
                                         .gap(space::SM)
-                                        .child(icon(m.icon(), 16., c.on_surface_variant))
+                                        .child(tool_tile(m.icon(), chrome::TILE_SM))
                                         .child(
                                             div()
                                                 .t_body_md()
@@ -397,7 +372,7 @@ impl SettingsContent {
                                                 .child(m.settings_label()),
                                         ),
                                 )
-                                .child(checkbox(t, enabled, true)),
+                                .child(switch(t, enabled, true)),
                         )
                 })),
             )
@@ -407,10 +382,9 @@ impl SettingsContent {
                     .items_center()
                     .justify_between()
                     .gap(space::MD)
-                    .p(space::MD)
-                    .rounded(radius::MD)
-                    .border(HAIRLINE)
-                    .border_color(c.outline_variant)
+                    .px(space::LG)
+                    .py(space::MD)
+                    .rounded(radius::LG)
                     .bg(c.surface_container_low)
                     .child(
                         div()
@@ -419,16 +393,16 @@ impl SettingsContent {
                             .gap(px(2.))
                             .child(
                                 div()
-                                    .t_title_md()
+                                    .t_body_md()
                                     .text_color(c.on_surface)
-                                    .child("GPUI Metal Renderer"),
+                                    .child("Data & Memory"),
                             )
                             .child(
                                 div()
-                                    .t_mono_sm()
+                                    .t_body_sm()
                                     .text_color(c.on_surface_variant)
                                     .child(format!(
-                                        "{} footprint · 0 background webviews",
+                                        "Kestrel is using {} of memory",
                                         self.footprint.clone().unwrap_or_else(|| {
                                             kestrel_core::format::megabytes(
                                                 kestrel_platform::ProcessSample::now()

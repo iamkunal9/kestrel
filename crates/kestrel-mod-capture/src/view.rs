@@ -1,7 +1,7 @@
 //! Popover card and settings pane (designs: QuipBarMenuPopover, QuipBarSettingsScreenshots).
 
 use crate::settings::{self, AfterCapture, FOLDERS, Format};
-use crate::{HOTKEY_AREA, HOTKEY_FULL, HOTKEY_OCR, capture_area, recognize_area};
+use crate::{HOTKEY_AREA, HOTKEY_FULL, HOTKEY_OCR};
 use gpui::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
     Styled, Window, div, prelude::FluentBuilder, px,
@@ -9,72 +9,14 @@ use gpui::{
 use kestrel_module_api::shell::hotkey_label;
 use kestrel_platform::{Permission, PermissionState, permissions};
 use kestrel_ui::components::{
-    ButtonKind, Tone, badge, button, card, checkbox, choice_card, icon, icon_tile, keycap,
-    list_group, list_row, muted, pane_header, section_title,
+    ButtonKind, Tone, badge, button, choice_card, icon, keycap, list_group, list_row, muted,
+    pane_header, section_title, switch,
 };
 use kestrel_ui::theme::space;
 use kestrel_ui::{Theme, Typography};
 
 fn label(id: &str, fallback: &str, cx: &App) -> String {
     hotkey_label(id, cx).unwrap_or_else(|| fallback.to_owned())
-}
-
-pub fn card_view(window: &mut Window, cx: &mut App) -> AnyElement {
-    crate::store::note_popover(window, cx);
-    let t = Theme::get(cx);
-    let area = label(HOTKEY_AREA, "⇧⌘2", cx);
-    card(&t)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(space::XS)
-                        .child(icon_tile(&t, "capture", 24., false))
-                        .child(
-                            div()
-                                .t_title_md()
-                                .text_color(t.colors.on_surface)
-                                .child("Capture"),
-                        ),
-                )
-                .child(keycap(&t, area)),
-        )
-        .child(
-            div()
-                .flex()
-                .gap(space::XS)
-                .pt(space::XS)
-                .child(
-                    button(
-                        &t,
-                        "capture-area",
-                        "Area",
-                        ButtonKind::Chip { active: false },
-                    )
-                    .on_click(|_, _, cx| capture_area(cx)),
-                )
-                // Scrolling capture arrives in Phase 3b.
-                .child(
-                    button(
-                        &t,
-                        "capture-scroll",
-                        "Scroll",
-                        ButtonKind::Chip { active: false },
-                    )
-                    .opacity(0.45)
-                    .cursor_default(),
-                )
-                .child(
-                    button(&t, "capture-ocr", "OCR", ButtonKind::Chip { active: false })
-                        .on_click(|_, _, cx| recognize_area(cx)),
-                ),
-        )
-        .into_any_element()
 }
 
 pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
@@ -125,13 +67,13 @@ pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
                             )
                             .children(note.map(|n| muted(&t, n.to_owned()))),
                     )
-                    .child(checkbox(&t, checked, true)),
+                    .child(switch(&t, checked, true)),
             )
     };
 
     let value = |text: String| {
         div()
-            .t_mono_sm()
+            .t_body_sm()
             .text_color(c.on_surface_variant)
             .child(text)
     };
@@ -147,7 +89,7 @@ pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
         .child(pane_header(
             &t,
             "Screenshots",
-            "ScreenCaptureKit shortcuts, Vision OCR, and instant post-capture routing.",
+            "Capture an area or the whole screen, mark it up, or copy the text in it.",
             Some(
                 badge(
                     &t,
@@ -193,12 +135,12 @@ pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
                     false,
                     "chevrons-up-down",
                     "Scrolling Capture",
-                    badge(&t, "Phase 3b", Tone::Neutral).into_any_element(),
+                    badge(&t, "Coming later", Tone::Neutral).into_any_element(),
                 ))
                 .child(shortcut_row(
                     false,
                     "scan-text",
-                    "Recognize Text / QR (Vision)",
+                    "Copy Text or QR Code",
                     cap(label(HOTKEY_OCR, "⌃⌥⌘O", cx)),
                 )),
         )
@@ -308,7 +250,7 @@ pub fn pane_view(_window: &mut Window, cx: &mut App) -> AnyElement {
                     "capture-blur",
                     false,
                     "Auto-blur detected API keys and emails",
-                    Some("Vision OCR runs in a short-lived helper process"),
+                    Some("Checked on this Mac before you share"),
                     s.auto_blur,
                     |s| s.auto_blur = !s.auto_blur,
                 ))

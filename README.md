@@ -9,7 +9,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-111" alt="MIT licence"></a>
 </p>
 
-**Kestrel** is one small native menu-bar app that does the job of five: a launcher, keep-awake, screenshots, dictation and clipboard history. Rust + [GPUI](https://github.com/zed-industries/gpui), no webview, about 10 MB of memory and no CPU while idle.
+**Kestrel** is one small native menu-bar app that does the job of five: a launcher, keep-awake, screenshots, dictation and clipboard history. Rust + [GPUI](https://github.com/zed-industries/gpui), no webview, about 12 MB of memory and no CPU while idle.
 
 ## What it does
 
@@ -19,7 +19,7 @@
 - **Clipboard history** — text, links, images and files, searchable, pinnable, encrypted on disk. Password-manager copies are never written to disk.
 - **Launcher** — <kbd>⌘ Space</kbd> finds apps, files, folders and Kestrel commands as you type, from its own index of file names (never contents; works with Spotlight indexing off). Skips `node_modules`, `.git`, build folders and hidden files. Desktop, Documents and Downloads are searched once you allow it.
 
-Everything sits behind one popover (<kbd>⌥ Space</kbd>) with a search across all of it.
+Everything sits behind one small panel (<kbd>⌥ Space</kbd>): start typing to search all of it. Panels use Liquid Glass on macOS 26 and later, and turn solid with Reduce Transparency.
 
 ## Install
 

@@ -3,17 +3,17 @@
 use crate::{
     Preset, Reason, add_watched_app, app_trigger_state, awake_settings, display_name,
     display_sleep_for_ui, display_sleep_note, is_cli, notice, set_allow_display_sleep,
-    set_awake_settings, start, start_download_picker, status, status_text, toggle,
+    set_awake_settings, start, start_download_picker, status, status_text,
 };
 use gpui::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use kestrel_ui::components::{
-    ButtonKind, Tone, badge, button, card, checkbox, choice_card, icon_tile, keycap, list_group,
-    list_row, muted, pane_header, section_title,
+    ButtonKind, Tone, badge, button, choice_card, group, icon_tile, keycap, list_group, list_row,
+    muted, pane_header, section_title, segment, segments, switch, tool_tile,
 };
-use kestrel_ui::theme::space;
+use kestrel_ui::theme::{chrome, space};
 use kestrel_ui::{Theme, Typography};
 
 fn manual(cx: &App) -> Option<Preset> {
@@ -23,73 +23,102 @@ fn manual(cx: &App) -> Option<Preset> {
     }
 }
 
-pub fn card_view(_window: &mut Window, cx: &mut App) -> AnyElement {
+/// The Keep Awake group: what it is doing, how long for, and the one option that matters
+/// while it runs.
+pub fn card_view(cx: &mut App) -> AnyElement {
     let t = Theme::get(cx);
+    let c = t.colors;
     let current = status(cx);
-    let active_preset = manual(cx);
+    let on = current.is_some();
+    let state = match &current {
+        None => "Your Mac sleeps as usual".to_owned(),
+        Some(s) if s.ends_at.is_none() && matches!(s.reason, Reason::Manual(_)) => {
+            "On until you turn it off".to_owned()
+        }
+        Some(_) => {
+            let text = status_text(cx);
+            text[..1].to_uppercase() + &text[1..]
+        }
+    };
     let prefs = awake_settings(cx);
-    let custom = prefs.custom_preset();
     let screen_off = prefs.allow_display_sleep;
-    let chips = Preset::QUICK.into_iter().chain([custom]);
-    card(&t)
+    // Shortest to longest; the custom length may repeat a quick one.
+    let mut lengths = vec![Preset::Minutes(15), Preset::Minutes(60)];
+    let custom = prefs.custom_preset();
+    if !Preset::QUICK.contains(&custom) {
+        lengths.push(custom);
+    }
+    lengths.push(Preset::Indefinite);
+    let selected = manual(cx);
+
+    group(&t)
+        .p(px(CARD_PAD))
         .child(
             div()
+                .h(px(CARD_HEAD_H))
                 .flex()
                 .items_center()
-                .justify_between()
-                .gap(space::XS)
+                .gap(px(10.))
+                .child(if on {
+                    tool_tile("coffee", chrome::TILE_MD)
+                } else {
+                    icon_tile(&t, "coffee", chrome::TILE_MD)
+                })
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(space::XS)
-                        .child(icon_tile(&t, "coffee", 24., current.is_some()))
+                        .flex_1()
+                        .min_w_0()
                         .child(
                             div()
                                 .t_title_md()
-                                .text_color(t.colors.on_surface)
-                                .child("Awake"),
-                        ),
-                )
-                .child(
-                    div()
-                        .t_mono_sm()
-                        .text_color(t.colors.on_surface_variant)
-                        .truncate()
-                        .child(status_text(cx)),
+                                .text_color(c.on_surface)
+                                .child("Keep Awake"),
+                        )
+                        .child(muted(&t, state).truncate()),
                 ),
         )
         .child(
-            div()
-                .flex()
-                .gap(space::XS)
-                .pt(space::XS)
-                .children(chips.enumerate().map(|(i, p)| {
-                    let active = active_preset == Some(p);
-                    button(
+            segments(&t)
+                .mt(px(CARD_GAP))
+                .child(segment(&t, "awake-off", "Off", !on).on_click(|_, _, cx| crate::stop(cx)))
+                .children(lengths.into_iter().enumerate().map(|(i, p)| {
+                    segment(
                         &t,
                         ("awake-preset", i),
                         p.short_label(),
-                        ButtonKind::Chip { active },
+                        selected == Some(p),
                     )
-                    .t_mono_sm()
-                    .on_click(move |_, _, cx| toggle(p, cx))
+                    .on_click(move |_, _, cx| start(p, cx))
                 })),
         )
-        .child(
-            div()
-                .id("awake-card-display-sleep")
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(space::XS)
-                .pt(space::XS)
-                .cursor_pointer()
-                .on_click(move |_, _, cx| set_allow_display_sleep(!screen_off, cx))
-                .child(muted(&t, "Turn screen off when idle"))
-                .child(checkbox(&t, screen_off, true)),
-        )
+        // Only meaningful while a session holds the Mac awake.
+        .when(on, |d| {
+            d.child(
+                div()
+                    .id("awake-card-display-sleep")
+                    .h(px(SCREEN_ROW_H))
+                    .pt(px(CARD_GAP))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .cursor_pointer()
+                    .on_click(move |_, _, cx| set_allow_display_sleep(!screen_off, cx))
+                    .child(muted(&t, "Turn screen off when idle"))
+                    .child(switch(&t, screen_off, true)),
+            )
+        })
         .into_any_element()
+}
+
+const CARD_PAD: f32 = 10.;
+const CARD_HEAD_H: f32 = 38.;
+const CARD_GAP: f32 = 8.;
+/// The "Turn screen off when idle" line, with the gap above it.
+const SCREEN_ROW_H: f32 = 34.;
+
+pub fn card_height(on: bool) -> f32 {
+    let track = f32::from(chrome::SEGMENT_H) + 4.;
+    CARD_PAD * 2. + CARD_HEAD_H + CARD_GAP + track + if on { SCREEN_ROW_H } else { 0. }
 }
 
 /// Bordered row with a title, optional note lines, and a trailing element.
@@ -137,7 +166,7 @@ fn stepper(
         )
         .child(
             div()
-                .t_mono_sm()
+                .t_body_sm()
                 .text_color(t.colors.on_surface)
                 .child(value),
         )
@@ -226,7 +255,7 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                             active: custom == p,
                         },
                     )
-                    .t_mono_sm()
+                    .t_body_sm()
                     .on_click(move |_, _, cx| pick_custom(p, cx))
                 }),
         )
@@ -302,7 +331,7 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
         .child(pane_header(
             &t,
             "Keep Awake",
-            "IOKit sleep assertions, battery guard, and automatic app and download triggers.",
+            "Stop your Mac from sleeping, for a while or while something runs.",
             Some(badge_el),
         ))
         .children(notice(cx).map(|n| muted(&t, n)))
@@ -377,7 +406,7 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                                 muted(&t, display_sleep_note(display_sleep_for_ui(cx)))
                                     .into_any_element(),
                             ],
-                            checkbox(&t, prefs.allow_display_sleep, true),
+                            switch(&t, prefs.allow_display_sleep, true),
                         )),
                 )
                 .child({
@@ -386,8 +415,8 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                         "Waiting for your admin password…"
                     } else {
                         match installed {
-                            Some(true) => "Uses pmset disablesleep; sleep comes back when the session ends, even after a crash",
-                            Some(false) => "Asks once for your admin password to allow pmset disablesleep",
+                            Some(true) => "Normal sleep comes back when the session ends, even after a crash",
+                            Some(false) => "Asks once for your admin password",
                             None => "Checking…",
                         }
                     };
@@ -421,7 +450,7 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                                         d.cursor_pointer()
                                             .on_click(|_, _, cx| crate::lid::toggle(cx))
                                     })
-                                    .child(checkbox(
+                                    .child(switch(
                                         &t,
                                         prefs.closed_lid && installed == Some(true),
                                         !busy && installed.is_some(),
@@ -448,7 +477,7 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                                 s.resume_after_restart = !s.resume_after_restart
                             })
                         })
-                        .child(checkbox(&t, prefs.resume_after_restart, true)),
+                        .child(switch(&t, prefs.resume_after_restart, true)),
                 ))
                 .child(rule_row(
                     &t,
@@ -473,7 +502,7 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                                 .on_click(|_, _, cx| {
                                     set_awake_settings(cx, |s| s.battery_guard = !s.battery_guard)
                                 })
-                                .child(checkbox(&t, prefs.battery_guard, true)),
+                                .child(switch(&t, prefs.battery_guard, true)),
                         ),
                 )),
         )
@@ -503,7 +532,7 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                         .on_click(|_, _, cx| {
                             set_awake_settings(cx, |s| s.app_trigger = !s.app_trigger)
                         })
-                        .child(checkbox(&t, prefs.app_trigger, true)),
+                        .child(switch(&t, prefs.app_trigger, true)),
                 ))
                 .child(
                     div()
@@ -530,7 +559,7 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
                                 )
                                 .into_any_element(),
                             ],
-                            checkbox(&t, downloading.is_some(), true),
+                            switch(&t, downloading.is_some(), true),
                         )),
                 ),
         )

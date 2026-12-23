@@ -16,7 +16,7 @@ use kestrel_core::update::{MAX_ARCHIVE_BYTES, Manifest};
 use kestrel_module_api::{settings_ref, update_settings};
 use kestrel_platform::net::{HttpRequest, http_send, http_stream, sha256_file};
 use kestrel_platform::update as os;
-use kestrel_ui::components::{ButtonKind, button, checkbox, list_row, muted};
+use kestrel_ui::components::{ButtonKind, button, list_row, muted, switch};
 use kestrel_ui::theme::{HAIRLINE, space};
 use kestrel_ui::{Theme, Typography};
 use std::path::{Path, PathBuf};
@@ -500,7 +500,7 @@ pub fn settings_row(t: &Theme, cx: &App) -> impl IntoElement + use<> {
                                     }
                                 })
                         }))
-                        .child(checkbox(t, enabled && bundled, bundled)),
+                        .child(switch(t, enabled && bundled, bundled)),
                 ),
         )
 }
@@ -519,9 +519,8 @@ pub fn popover_banner(t: &Theme, cx: &App) -> Option<impl IntoElement + use<>> {
             .items_center()
             .justify_between()
             .gap(space::SM)
-            .px(space::MD)
+            .px(space::LG)
             .py(space::SM)
-            .bg(c.surface_container)
             .border_b(HAIRLINE)
             .border_color(c.outline_variant)
             .child(

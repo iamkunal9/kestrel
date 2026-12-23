@@ -6,8 +6,8 @@
 //! (history generation, query, filter), and the preview text is built once per clip.
 
 use crate::{
-    Clip, ClipId, Filter, Kind, TryGlobalMut, at, clip_settings, delete, icon_for, image_loader,
-    kind_label, overview, paste, search, shortcut_label, size_label, title, toggle_pin,
+    Clip, ClipId, Filter, Kind, TryGlobalMut, at, delete, icon_for, image_loader, kind_label,
+    overview, paste, search, size_label, title, toggle_pin,
 };
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, Focusable, Global,
@@ -19,17 +19,19 @@ use gpui::{
 use kestrel_core::format::{clock_12h, relative_age};
 use kestrel_module_api::permissions::{granted, refresh_permissions};
 use kestrel_module_api::shell;
-use kestrel_platform::Permission;
-use kestrel_ui::components::{ButtonKind, Tone, badge, button, icon, keycap, muted};
-use kestrel_ui::line_edit::{Edit, LineEdit, selection_color};
-use kestrel_ui::theme::{HAIRLINE, radius, space};
+use kestrel_platform::{Permission, permissions};
+use kestrel_ui::components::{
+    action_bar, bar_action, filter_chip, icon, muted, panel, search_header, shortcut,
+};
+use kestrel_ui::line_edit::{Edit, LineEdit};
+use kestrel_ui::theme::{HAIRLINE, chrome, radius, space};
 use kestrel_ui::{Theme, Typography};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-const WIDTH: f32 = 760.;
-const HEIGHT: f32 = 484.;
-const LIST_WIDTH: f32 = 300.;
+const WIDTH: f32 = 720.;
+const HEIGHT: f32 = 460.;
+const LIST_WIDTH: f32 = 290.;
 /// Rows rendered at most (search narrows further).
 const MAX_ROWS: usize = 100;
 /// Characters of text shown in the preview pane.
@@ -158,6 +160,7 @@ impl QuickPaste {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        shell::glass_panel(window, radius::PANEL, Theme::get(cx).is_dark);
         cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 if let Some(s) = cx.try_global_mut::<QuickState>() {
@@ -333,121 +336,27 @@ impl QuickPaste {
         cx.notify();
     }
 
-    fn header(
-        &self,
-        t: &Theme,
-        total: usize,
-        window: &Window,
-        cx: &App,
-    ) -> impl IntoElement + use<> {
-        let c = t.colors;
-        let focused = self.focus.is_focused(window);
-        let empty = self.query.is_empty();
-        div()
-            .flex()
-            .items_center()
-            .gap(space::SM)
-            .px(space::MD)
-            .py(space::SM)
-            .border_b(HAIRLINE)
-            .border_color(c.outline_variant)
-            .child(
-                div()
-                    .size(px(28.))
-                    .flex_none()
-                    .rounded(radius::DEFAULT)
-                    .bg(c.accent)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon("kestrel", 16., c.on_accent)),
-            )
-            .child(icon("search", 16., c.on_surface_variant))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .t_body_md()
-                    .when(!empty || focused, |d| {
-                        d.text_color(c.on_surface).child(self.query.view(
-                            focused,
-                            selection_color(c.accent),
-                            div().flex_none().w(px(1.5)).h(px(15.)).bg(c.primary),
-                        ))
-                    })
-                    .when(empty, |d| {
-                        d.child(
-                            div()
-                                .pl(px(2.))
-                                .truncate()
-                                .text_color(c.on_surface_variant)
-                                .child(format!("Search {total} clips…")),
-                        )
-                    }),
-            )
-            .child(keycap(t, shortcut_label(cx)))
-            .child(keycap(t, "Esc"))
-    }
-
     fn filter_bar(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let c = t.colors;
-        let target = match shell::previous_app(cx) {
-            _ if !granted(Permission::Accessibility, cx) => {
-                "Copy only · grant Accessibility to auto-paste".to_owned()
-            }
-            Some(app) => format!("Auto-paste to {}", app.name),
-            None => "Copy to clipboard".to_owned(),
-        };
         div()
             .flex()
+            .flex_none()
             .items_center()
-            .justify_between()
-            .gap(space::SM)
+            .gap(px(2.))
             .px(space::MD)
             .py(space::SM)
-            .border_b(HAIRLINE)
-            .border_color(c.outline_variant)
-            .child(
-                div()
-                    .flex()
-                    .gap(space::XS)
-                    .children(Filter::ALL.iter().enumerate().map(|(i, f)| {
-                        let f = *f;
-                        let active = f == self.filter;
-                        div()
-                            .id(("qp-chip", i))
-                            .px(space::SM)
-                            .py(space::XS)
-                            .rounded(radius::DEFAULT)
-                            .t_label_sm()
-                            .cursor_pointer()
-                            .when(active, |d| d.bg(c.accent).text_color(c.on_accent))
-                            .when(!active, |d| {
-                                d.bg(c.surface_container)
-                                    .text_color(c.on_surface)
-                                    .hover(|s| s.bg(c.surface_container_high))
-                            })
-                            .child(f.label())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.filter = f;
-                                this.selected = 0;
-                                cx.notify();
-                            }))
-                    })),
-            )
-            .child(
-                div()
-                    .t_mono_sm()
-                    .text_color(c.on_surface_variant)
-                    .truncate()
-                    .child(target),
-            )
+            .children(Filter::ALL.iter().enumerate().map(|(i, f)| {
+                let f = *f;
+                filter_chip(t, ("qp-chip", i), f.label(), f == self.filter).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.filter = f;
+                        this.selected = 0;
+                        cx.notify();
+                    },
+                ))
+            }))
     }
 
     fn list(&self, t: &Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let c = t.colors;
         if self.rows.clips.is_empty() {
             let msg = if self.query.text().trim().is_empty() {
                 "Nothing copied yet"
@@ -458,9 +367,7 @@ impl QuickPaste {
                 .w(px(LIST_WIDTH))
                 .flex_none()
                 .h_full()
-                .border_r(HAIRLINE)
-                .border_color(c.outline_variant)
-                .p(space::SM)
+                .px(space::SM)
                 .child(div().p(space::MD).child(muted(t, msg)))
                 .into_any_element();
         }
@@ -483,9 +390,7 @@ impl QuickPaste {
         .w(px(LIST_WIDTH))
         .flex_none()
         .h_full()
-        .border_r(HAIRLINE)
-        .border_color(c.outline_variant)
-        .p(space::SM)
+        .px(space::SM)
         .into_any_element()
     }
 
@@ -509,24 +414,18 @@ impl QuickPaste {
             )
         };
         // Spacing between rows lives inside the row: uniform_list items have no gap.
-        div().pb(space::XS).child(
+        div().pb(px(2.)).child(
             div()
                 .id(("qp-row", i))
                 .flex()
-                .items_start()
+                .items_center()
                 .gap(space::SM)
                 .px(space::SM)
-                .py(space::XS)
-                .rounded(radius::MD)
-                .border(HAIRLINE)
+                .py(px(6.))
+                .rounded(radius::LG)
                 .cursor_pointer()
-                .when(active, |d| {
-                    d.bg(c.surface_container_high).border_color(c.outline)
-                })
-                .when(!active, |d| {
-                    d.border_color(gpui::transparent_black())
-                        .hover(|s| s.bg(c.surface_container))
-                })
+                .when(active, |d| d.bg(c.surface_container_high))
+                .when(!active, |d| d.hover(|s| s.bg(c.surface_container)))
                 .on_click(cx.listener(move |this, e: &gpui::ClickEvent, window, cx| {
                     if e.click_count() >= 2 {
                         this.paste_row(i, false, window, cx);
@@ -537,8 +436,11 @@ impl QuickPaste {
                 }))
                 .child(
                     div()
-                        .pt(px(2.))
-                        .child(icon(icon_for(clip), 14., c.on_surface_variant)),
+                        .flex()
+                        .flex_none()
+                        .justify_center()
+                        .w(px(chrome::TILE_SM))
+                        .child(icon(icon_for(clip), 15., c.on_surface_variant)),
                 )
                 .child(
                     div()
@@ -555,19 +457,17 @@ impl QuickPaste {
                         )
                         .child(
                             div()
-                                .t_mono_sm()
-                                .text_color(c.on_surface_variant)
+                                .t_body_sm()
+                                .text_color(if active {
+                                    c.on_surface
+                                } else {
+                                    c.on_surface_variant
+                                })
                                 .truncate()
                                 .child(meta),
                         ),
                 )
-                .children((i < INSTANT_KEYS).then(|| {
-                    div()
-                        .flex_none()
-                        .t_mono_sm()
-                        .text_color(c.on_surface_variant)
-                        .child(format!("⌘{}", i + 1))
-                })),
+                .children((i < INSTANT_KEYS).then(|| shortcut(t, format!("⌘{}", i + 1)))),
         )
     }
 
@@ -600,18 +500,16 @@ impl QuickPaste {
         self.preview_text.as_ref().expect("just filled")
     }
 
-    fn preview(
-        &mut self,
-        t: &Theme,
-        clip: Option<&Clip>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn preview(&mut self, t: &Theme, clip: Option<&Clip>) -> impl IntoElement + use<> {
         let c = t.colors;
         let pane = div()
             .flex_1()
             .min_w_0()
             .h_full()
-            .p(space::MD)
+            .border_l(HAIRLINE)
+            .border_color(c.outline_variant)
+            .px(space::LG)
+            .pb(space::MD)
             .flex()
             .flex_col()
             .gap(space::SM);
@@ -621,15 +519,7 @@ impl QuickPaste {
         let text = self.preview_text(clip);
         let (meta, kind, preview_body) = (text.meta.clone(), text.kind, text.body.clone());
 
-        let body = div()
-            .flex_1()
-            .min_h_0()
-            .overflow_hidden()
-            .rounded(radius::MD)
-            .border(HAIRLINE)
-            .border_color(c.outline_variant)
-            .bg(c.surface_container_lowest)
-            .p(space::MD);
+        let body = div().flex_1().min_h_0().overflow_hidden().pt(space::SM);
         let body = if clip.kind == Kind::Image {
             match &self.preview {
                 Preview::Ready(id, image) if *id == clip.id => body.child(
@@ -649,117 +539,92 @@ impl QuickPaste {
             ))
         } else {
             body.child(
-                div()
-                    .t_mono_sm()
-                    .text_color(c.on_surface)
-                    .whitespace_normal()
-                    .child(preview_body),
+                // Code keeps a fixed-width font; prose reads better without one.
+                if matches!(clip.kind, Kind::Code | Kind::Shell) {
+                    div().t_mono_sm().line_height(px(18.))
+                } else {
+                    div().t_body_md()
+                }
+                .text_color(c.on_surface)
+                .whitespace_normal()
+                .child(preview_body),
             )
         };
 
-        let pin_label = if clip.pinned {
-            "Unpin ⌘P"
-        } else {
-            "Pin ⌘P"
-        };
-        let id = clip.id;
-        pane.child(
+        pane.child(body).child(
             div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(space::SM)
-                .child(badge(t, kind, Tone::Neutral))
-                .child(
-                    div()
-                        .t_mono_sm()
-                        .text_color(c.on_surface_variant)
-                        .truncate()
-                        .child(meta),
-                ),
-        )
-        .child(body)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .pt(space::SM)
-                .border_t(HAIRLINE)
-                .border_color(c.outline_variant)
-                .child(
-                    div()
-                        .flex()
-                        .gap(space::SM)
-                        .child(
-                            button(t, "qp-paste", "Paste ↩", ButtonKind::Primary).on_click(
-                                cx.listener(move |this, _, window, cx| {
-                                    let i = this.selected;
-                                    this.paste_row(i, false, window, cx)
-                                }),
-                            ),
-                        )
-                        .child(
-                            button(t, "qp-plain", "Plain ⇧↩", ButtonKind::Secondary).on_click(
-                                cx.listener(move |this, _, window, cx| {
-                                    let i = this.selected;
-                                    this.paste_row(i, true, window, cx)
-                                }),
-                            ),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .gap(space::SM)
-                        .child(
-                            button(t, "qp-pin", pin_label, ButtonKind::Secondary)
-                                .on_click(move |_, _, cx| toggle_pin(id, cx)),
-                        )
-                        .child(
-                            button(t, "qp-delete", "Delete ⌘⌫", ButtonKind::Secondary)
-                                .text_color(c.error)
-                                .on_click(move |_, _, cx| delete(id, cx)),
-                        ),
-                ),
+                .flex_none()
+                .t_body_sm()
+                .text_color(c.on_surface_variant)
+                .truncate()
+                .child(format!("{kind} · {meta}")),
         )
     }
 
-    fn footer(&self, t: &Theme, cx: &App) -> impl IntoElement + use<> {
+    /// Where a paste goes on the left, what can be done with the clip on the right.
+    fn footer(
+        &self,
+        t: &Theme,
+        clip: Option<&Clip>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let c = t.colors;
-        let o = overview(cx);
-        let s = clip_settings(cx);
-        let right = match o.notice {
-            Some(n) => n.to_string(),
-            None => format!(
-                "{} / {} clips · {:.1} MB RAM",
-                o.count,
-                s.history_limit,
-                f64::from(s.ram_ceiling_kb) / 1024.0
-            ),
+        let can_paste = granted(Permission::Accessibility, cx);
+        let left = match (overview(cx).notice, shell::previous_app(cx)) {
+            (Some(n), _) => n.to_string(),
+            _ if !can_paste => "Copies only".to_owned(),
+            (None, Some(app)) => format!("Pastes into {}", app.name),
+            (None, None) => "Copies to the clipboard".to_owned(),
         };
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(space::SM)
-            .px(space::MD)
-            .py(space::SM)
-            .border_t(HAIRLINE)
-            .border_color(c.outline_variant)
+        let paste = |plain: bool| {
+            cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
+                this.paste_row(this.selected, plain, window, cx)
+            })
+        };
+        let (on_paste, on_plain) = (paste(false), paste(true));
+        action_bar(t)
             .child(
                 div()
-                    .t_mono_sm()
-                    .text_color(c.on_surface_variant)
-                    .child("↑↓ Navigate · ↩ Paste · ⌘1-5 Instant Paste · Tab Filter"),
+                    .flex()
+                    .items_center()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .t_body_sm()
+                            .text_color(c.on_surface_variant)
+                            .truncate()
+                            .child(left),
+                    )
+                    // Without Accessibility the user has to press ⌘V: offer the fix here.
+                    .when(!can_paste, |d| {
+                        d.child(
+                            bar_action(t, "qp-grant", "Allow Pasting…", "", true).on_click(
+                                |_, _, _| {
+                                    permissions::request(Permission::Accessibility);
+                                    permissions::open_settings(Permission::Accessibility);
+                                },
+                            ),
+                        )
+                    }),
             )
-            .child(
+            .children(clip.map(|clip| {
+                let id = clip.id;
+                let pin = if clip.pinned { "Unpin" } else { "Pin" };
                 div()
-                    .t_mono_sm()
-                    .text_color(c.on_surface_variant)
-                    .truncate()
-                    .child(right),
-            )
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .child(
+                        bar_action(t, "qp-delete", "Delete", "⌘⌫", false)
+                            .on_click(move |_, _, cx| delete(id, cx)),
+                    )
+                    .child(
+                        bar_action(t, "qp-pin", pin, "⌘P", false)
+                            .on_click(move |_, _, cx| toggle_pin(id, cx)),
+                    )
+                    .child(bar_action(t, "qp-plain", "Plain", "⇧↵", false).on_click(on_plain))
+                    .child(bar_action(t, "qp-paste", "Paste", "↵", true).on_click(on_paste))
+            }))
     }
 }
 
@@ -782,34 +647,28 @@ impl Render for QuickPaste {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _timer = kestrel_ui::RenderTimer::start("quick-paste");
         let t = Theme::get(cx);
-        let c = t.colors;
         self.refresh_rows(cx);
         self.selected = self.selected.min(self.rows.clips.len().saturating_sub(1));
         let selected = self.rows.clips.get(self.selected).cloned();
         let total = overview(cx).count;
-        let header = self.header(&t, total, window, cx);
+        let header = search_header(
+            &t,
+            &self.query,
+            self.focus.is_focused(window),
+            format!("Search {total} clips…"),
+        );
         let filters = self.filter_bar(&t, cx);
         let list = self.list(&t, cx);
         match &selected {
             Some(clip) if clip.kind == Kind::Image => self.load_preview(clip.id, window, cx),
             _ => self.release_preview(window),
         }
-        let preview = self.preview(&t, selected.as_deref(), cx);
-        let footer = self.footer(&t, cx);
-        div()
+        let preview = self.preview(&t, selected.as_deref());
+        let footer = self.footer(&t, selected.as_deref(), cx);
+        panel(&t)
             .id("quick-paste")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
-            .size_full()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .rounded(radius::LG)
-            .border(HAIRLINE)
-            .border_color(c.outline_variant)
-            .bg(c.surface)
-            .text_color(c.on_surface)
-            .t_body_md()
             .child(header)
             .child(filters)
             .child(div().flex_1().min_h_0().flex().child(list).child(preview))

@@ -127,46 +127,16 @@ fn show_metrics(cx: &gpui::App) -> bool {
     kestrel_module_api::settings_ref(cx).is_none_or(|s| s.show_metrics)
 }
 
-/// How a [`TelemetryText`] spells the numbers.
-#[derive(Clone, Copy)]
-pub enum TelemetryFormat {
-    /// "0.2% · 11.4 MB" (popover header).
-    CpuMem,
-    /// "11.4 MB RAM · 0.2% CPU" (settings sidebar).
-    MemCpu,
-    /// "0.2% CPU · 11.4 MB RAM" (launcher footer).
-    CpuMemLabeled,
-}
-
-/// A ticking "0.2% CPU · 11 MB RAM" view for a module window's footer
-/// (`shell::telemetry_view`); `None` when telemetry is turned off.
-pub fn footer_view(window: &mut Window, cx: &mut gpui::App) -> Option<gpui::AnyView> {
-    use gpui::AppContext;
-    if !show_metrics(cx) {
-        return None;
-    }
-    let model = cx.new(|cx| TelemetryModel::new(window, cx));
-    Some(
-        cx.new(|cx| TelemetryText::new(model, TelemetryFormat::CpuMemLabeled, cx))
-            .into(),
-    )
-}
-
 /// A small view of its own, so a tick re-renders only this text and the window root;
 /// sibling views drawn with `Entity::cached` are reused (ADR-0048).
 pub struct TelemetryText {
     model: Entity<TelemetryModel>,
-    format: TelemetryFormat,
 }
 
 impl TelemetryText {
-    pub fn new(
-        model: Entity<TelemetryModel>,
-        format: TelemetryFormat,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(model: Entity<TelemetryModel>, cx: &mut Context<Self>) -> Self {
         cx.observe(&model, |_, _, cx| cx.notify()).detach();
-        Self { model, format }
+        Self { model }
     }
 }
 
@@ -178,15 +148,10 @@ impl Render for TelemetryText {
             return div();
         }
         let t = &model.data;
-        let text = match self.format {
-            TelemetryFormat::CpuMem => format!("{} · {}", t.cpu_text(), t.mem_text()),
-            TelemetryFormat::MemCpu => format!("{} RAM · {} CPU", t.mem_text(), t.cpu_text()),
-            TelemetryFormat::CpuMemLabeled => {
-                format!("{} CPU · {} RAM", t.cpu_text(), t.mem_text())
-            }
-        };
+        let text = format!("{} RAM · {} CPU", t.mem_text(), t.cpu_text());
         div()
-            .t_mono_sm()
+            .t_body_sm()
+            .flex_none()
             .text_color(c.on_surface_variant)
             .child(text)
     }

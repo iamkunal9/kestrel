@@ -37,6 +37,15 @@ pub fn display_sleep() -> Option<DisplaySleep> {
     None
 }
 
+pub mod glass {
+    pub fn reduce_transparency() -> bool {
+        true
+    }
+    pub fn attach(_: *mut std::ffi::c_void, _: f32, _: bool) -> crate::PanelBacking {
+        crate::PanelBacking::Solid
+    }
+}
+
 pub struct StatusItem;
 impl StatusItem {
     pub fn anchor(&self) -> Option<StatusClick> {

@@ -23,7 +23,7 @@ pub use settings::{AfterCapture, CaptureSettings};
 use geometry::Rect;
 use gpui::{AnyElement, App, Task, Window};
 use kestrel_core::FeedItem;
-use kestrel_module_api::{Command, Hotkey, Module, Permission};
+use kestrel_module_api::{Command, Hotkey, Module, Permission, Tile};
 use kestrel_platform::PlatformError;
 use kestrel_platform::capture::{self, CapturedImage, ImageFormat};
 use std::future::Future;
@@ -529,8 +529,23 @@ impl Module for CaptureModule {
         dev_open(cx);
     }
 
-    fn card(&self, window: &mut Window, cx: &mut App) -> AnyElement {
-        view::card_view(window, cx)
+    fn panel_opened(&self, window: &Window, cx: &mut App) {
+        store::note_popover(window, cx);
+    }
+
+    fn tiles(&self, _: &App) -> Vec<Tile> {
+        let tile = |id, icon, label, run| Tile {
+            id,
+            icon,
+            label,
+            live: false,
+            run,
+        };
+        vec![
+            tile("capture-area", "crop", "Area", capture_area as fn(&mut App)),
+            tile("capture-full", "monitor", "Screen", capture_full),
+            tile("capture-ocr", "scan-text", "Text", recognize_area),
+        ]
     }
 
     fn settings_pane(&self, window: &mut Window, cx: &mut App) -> AnyElement {

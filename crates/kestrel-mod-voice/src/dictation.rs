@@ -582,11 +582,6 @@ pub fn is_listening(cx: &App) -> bool {
         .is_some_and(|v| matches!(v.phase, Phase::Listening { .. }))
 }
 
-pub fn is_busy(cx: &App) -> bool {
-    cx.try_global::<Voice>()
-        .is_some_and(|v| !matches!(v.phase, Phase::Idle))
-}
-
 /// A failed clip is waiting for Retry.
 pub fn can_retry(cx: &App) -> bool {
     cx.try_global::<Voice>()

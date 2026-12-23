@@ -3,12 +3,11 @@
 //! Lifecycle (ADR-0012): created when the status item is clicked, destroyed on Esc,
 //! click-outside or a second click. Nothing about it stays in memory while closed.
 //!
-//! The window root draws only the header; everything below it is a `PopoverBody` view
-//! drawn with `Entity::cached`, so the 2 s telemetry tick re-renders the header and not
-//! the deck and feed (ADR-0048).
+//! One glass sheet as tall as its content, in three parts set apart by fill and space:
+//! Keep Awake, a strip of quick actions, and recent items (ADR-0077). There is no search
+//! field until something is typed.
 
 use crate::commands;
-use crate::telemetry::{TelemetryFormat, TelemetryModel, TelemetryText};
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, DisplayId, Entity, FocusHandle, Focusable,
     Global, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
@@ -17,23 +16,35 @@ use gpui::{
     size,
 };
 use kestrel_core::{FeedItem, FeedKind, PreparedQuery, feed::merge_recent, format::relative_age};
-use kestrel_module_api::{Command, ModuleRegistry, settings_ref};
+use kestrel_module_api::{Command, ModuleRegistry};
 use kestrel_platform::StatusClick;
 use kestrel_ui::components::{
-    ButtonKind, Tone, badge, button, icon, icon_button, keycap, muted, segmented,
+    action_bar, action_tile, bar_action, icon, icon_button, muted, panel, search_header, shortcut,
 };
-use kestrel_ui::line_edit::{Edit, LineEdit, selection_color};
-use kestrel_ui::theme::{HAIRLINE, radius, space};
+use kestrel_ui::line_edit::{Edit, LineEdit};
+use kestrel_ui::theme::{HAIRLINE, chrome, radius, space};
 use kestrel_ui::{Theme, Typography};
 use std::time::{Duration, Instant, SystemTime};
 
-const WIDTH: f32 = 416.;
-const HEIGHT: f32 = 540.;
+const WIDTH: f32 = 340.;
+/// Height while searching (the results replace the tools).
+/// Padding around the panel's content; groups are concentric with its corners.
+const INSET: f32 = 8.;
+/// Between the groups above the recent items, and before the recent items themselves:
+/// the larger gap is what separates "do something" from "get something back".
+const GAP: f32 = 8.;
+const SECTION_GAP: f32 = 12.;
+const RECENT_HEAD_H: f32 = 28.;
+const ROW_H: f32 = 36.;
+/// Recent rows visible before the list scrolls.
+const FEED_VISIBLE: usize = 4;
 /// Gap between the menu bar and the popover.
 const DROP: f32 = 6.;
 /// Margin kept from display edges.
 const EDGE: f32 = 8.;
 const MAX_RESULTS: usize = 8;
+/// Longest "which tool" note beside a search result, in characters.
+const MAX_SOURCE: usize = 16;
 const FEED_LIMIT: usize = 20;
 
 #[derive(Default)]
@@ -47,6 +58,53 @@ struct PopoverState {
     opening: bool,
 }
 impl Global for PopoverState {}
+
+/// The panel's height for what it shows now. `results` is the number of search hits while
+/// searching, so a list never ends in half a row.
+fn height(results: Option<usize>, cx: &App) -> f32 {
+    let mut h = INSET * 2. + f32::from(chrome::BAR_H);
+    if crate::update::popover_banner(&Theme::get(cx), cx).is_some() {
+        h += BANNER_H;
+    }
+    if notice(cx).is_some() {
+        h += NOTICE_H;
+    }
+    if let Some(n) = results {
+        return h + f32::from(chrome::SEARCH_H) + n.max(1) as f32 * ROW_H;
+    }
+    let modules = ModuleRegistry::enabled(cx);
+    let cards: Vec<f32> = modules
+        .iter()
+        .map(|m| m.card_height(cx))
+        .filter(|c| *c > 0.)
+        .collect();
+    h += cards.iter().sum::<f32>();
+    let mut groups = cards.len();
+    if modules.iter().any(|m| !m.tiles(cx).is_empty()) {
+        h += chrome::TILE_H;
+        groups += 1;
+    }
+    h += GAP * groups.saturating_sub(1) as f32;
+    // Counted over every kind, so filtering never resizes the panel.
+    let recent = modules
+        .iter()
+        .map(|m| m.recent(FEED_VISIBLE, cx).len())
+        .sum::<usize>()
+        .min(FEED_VISIBLE);
+    if recent > 0 {
+        h += SECTION_GAP + RECENT_HEAD_H + recent as f32 * ROW_H;
+    }
+    h
+}
+
+const BANNER_H: f32 = 44.;
+const NOTICE_H: f32 = 56.;
+
+/// A startup problem to tell the user about (e.g. the data folder is not writable).
+fn notice(cx: &App) -> Option<String> {
+    cx.try_global::<crate::AppNotice>()
+        .and_then(|n| n.0.clone())
+}
 
 /// Status-item click: close if open, otherwise open anchored under the icon.
 pub fn toggle(click: StatusClick, cx: &mut App) {
@@ -88,7 +146,7 @@ fn open(click: StatusClick, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds {
             origin: point(px(x), px(click.menu_bar_bottom + DROP)),
-            size: size(px(WIDTH), px(HEIGHT)),
+            size: size(px(WIDTH), px(height(None, cx))),
         })),
         display_id: Some(DisplayId::new(u64::from(click.display_id))),
         titlebar: None,
@@ -144,16 +202,19 @@ enum Hit {
     Item(FeedItem),
 }
 
-/// The window root: header (status badge, telemetry, settings button) above the cached
-/// body.
+/// The window root: the body above the action bar.
 pub struct Popover {
     body: Entity<PopoverBody>,
-    telemetry: Option<Entity<TelemetryText>>,
+    /// The height last asked for; the window follows its content.
+    height: f32,
 }
 
 impl Popover {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        kestrel_module_api::shell::glass_panel(window, radius::PANEL, Theme::get(cx).is_dark);
         let body = cx.new(|cx| PopoverBody::new(window, cx));
+        // The bar's action depends on whether a search is running.
+        cx.observe(&body, |_, _, cx| cx.notify()).detach();
 
         // Close when another app or window takes focus (click outside).
         cx.observe_window_activation(window, |_, window, cx| {
@@ -165,87 +226,53 @@ impl Popover {
         .detach();
         cx.observe_window_appearance(window, |_, _, cx| Theme::refresh(cx))
             .detach();
-
-        let show_metrics = settings_ref(cx).is_some_and(|s| s.show_metrics);
-        let telemetry = show_metrics.then(|| {
-            let model = cx.new(|cx| TelemetryModel::new(window, cx));
-            cx.new(|cx| TelemetryText::new(model, TelemetryFormat::CpuMem, cx))
-        });
-        Self { body, telemetry }
+        Self {
+            body,
+            height: height(None, cx),
+        }
     }
 
-    fn header(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let c = t.colors;
-        let status = ModuleRegistry::enabled(cx)
-            .iter()
-            .find_map(|m| m.status(cx));
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(space::SM)
-            .px(space::MD)
-            .py(space::SM)
-            .bg(if t.is_dark {
-                c.surface_container_low
+    /// Settings on the left, how to search on the right. Quit is one right-click on the
+    /// menu-bar icon away, or ⌘Q.
+    fn footer(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let searching = self.body.read(cx).searching();
+        let body = self.body.clone();
+        let settings = icon_button(t, "open-settings", "sliders")
+            .tooltip(kestrel_ui::components::tooltip("Settings  ⌘,"))
+            .on_click(move |_, window, cx| {
+                body.update(cx, |b, cx| b.close(window, cx));
+                crate::settings_window::open(None, cx);
+            });
+        let body = self.body.clone();
+        action_bar(t)
+            .border_0()
+            .pl(space::SM)
+            .child(settings)
+            .child(if searching {
+                bar_action(t, "run-hit", "Open", "↵", true)
+                    .on_click(move |_, window, cx| {
+                        body.update(cx, |b, cx| b.run_hit(b.selected, window, cx))
+                    })
+                    .into_any_element()
             } else {
-                c.surface_container_lowest
+                div()
+                    .pr(space::SM)
+                    .t_body_sm()
+                    .text_color(t.colors.on_surface_faint)
+                    .child("Type to search")
+                    .into_any_element()
             })
-            .border_b(HAIRLINE)
-            .border_color(c.outline_variant)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(space::SM)
-                    .child(
-                        div()
-                            .size(px(28.))
-                            .rounded(radius::DEFAULT)
-                            .bg(c.accent)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(icon("kestrel", 16., c.on_accent)),
-                    )
-                    .child(
-                        div()
-                            .t_title_md()
-                            .text_color(c.on_surface)
-                            .child(kestrel_platform::flavor::APP_NAME),
-                    )
-                    .child(match status {
-                        Some(text) => badge(t, text, Tone::Accent),
-                        None => badge(t, "Ready", Tone::Neutral),
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(space::SM)
-                    .children(self.telemetry.clone())
-                    .child(
-                        icon_button(t, "open-settings", "sliders")
-                            .tooltip(kestrel_ui::components::tooltip("Settings  ⌘,"))
-                            .on_click(cx.listener(|_, _, window, cx| {
-                                mark_closed(Some(window.window_handle()), cx);
-                                window.remove_window();
-                                crate::settings_window::open(None, cx);
-                            })),
-                    )
-                    // Quit lives in plain sight (also: right-click the menu-bar icon, ⌘Q).
-                    .child(
-                        icon_button(t, "quit-app", "power")
-                            .tooltip(kestrel_ui::components::tooltip("Quit Kestrel  ⌘Q"))
-                            .on_click(|_, _, cx| kestrel_module_api::shell::quit_by_user(cx)),
-                    ),
-            )
     }
 }
 
-/// Search, module deck, feed / results and footer: everything that does not change on a
-/// telemetry tick.
+/// The first enabled module's main action.
+fn primary_action(cx: &App) -> Option<Command> {
+    ModuleRegistry::enabled(cx)
+        .iter()
+        .find_map(|m| m.primary_action(cx))
+}
+
+/// Tools and recent items; typing turns it into a search.
 pub struct PopoverBody {
     focus: FocusHandle,
     /// The search field (text, cursor, selection).
@@ -261,6 +288,9 @@ impl PopoverBody {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        for m in ModuleRegistry::enabled(cx) {
+            m.panel_opened(window, cx);
+        }
         Self {
             focus,
             query: LineEdit::default(),
@@ -273,6 +303,17 @@ impl PopoverBody {
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         mark_closed(Some(window.window_handle()), cx);
         window.remove_window();
+    }
+
+    fn searching(&self) -> bool {
+        !self.query.text().trim().is_empty()
+    }
+
+    fn run_primary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(action) = primary_action(cx) {
+            self.close(window, cx);
+            (action.run)(window, cx);
+        }
     }
 
     /// The cached hits for the current query (computed once per query change).
@@ -311,13 +352,14 @@ impl PopoverBody {
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
         let m = k.modifiers;
-        let searching = !self.query.text().trim().is_empty();
+        let searching = self.searching();
         match k.key.as_str() {
             "escape" if searching => self.query.clear(),
             "escape" => return self.close(window, cx),
             "up" => self.selected = self.selected.saturating_sub(1),
             "down" => self.selected = (self.selected + 1).min(MAX_RESULTS - 1),
             "enter" if searching => return self.run_hit(self.selected, window, cx),
+            "enter" => return self.run_primary(window, cx),
             "tab" if !searching => {
                 let n = FeedKind::TABS.len();
                 self.tab = if m.shift {
@@ -362,172 +404,142 @@ impl PopoverBody {
     // ------------------------------------------------------------ sections
 
     fn search_field(&self, t: &Theme, window: &Window) -> impl IntoElement + use<> {
-        let c = t.colors;
         let focused = self.focus.is_focused(window);
-        let empty = self.query.is_empty();
+        search_header(t, &self.query, focused, "")
+    }
+
+    /// Each tool's own group, then one strip of quick actions.
+    fn deck(
+        &self,
+        t: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let modules = ModuleRegistry::enabled(cx);
+        let cards: Vec<_> = modules.iter().filter_map(|m| m.card(window, cx)).collect();
+        let tiles: Vec<_> = modules.iter().flat_map(|m| m.tiles(cx)).collect();
         div()
-            .w_full()
             .flex()
-            .items_center()
-            .gap(space::SM)
-            .px(space::SM)
-            .py(px(6.))
-            .rounded(radius::DEFAULT)
-            .bg(c.surface_container_lowest)
-            .border(HAIRLINE)
-            .border_color(if focused {
-                c.outline
-            } else {
-                c.outline_variant
+            .flex_col()
+            .flex_none()
+            .gap(px(GAP))
+            .children(cards)
+            .when(!tiles.is_empty(), |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .gap(px(GAP))
+                        .children(tiles.into_iter().map(|tile| {
+                            action_tile(t, tile.id, tile.icon, tile.label, tile.live)
+                                .on_click(move |_, _, cx| (tile.run)(cx))
+                        })),
+                )
             })
-            .child(icon("search", 16., c.on_surface_variant))
+    }
+
+    /// "Recent", with a filter per kind; a lone kind needs none.
+    fn recent_header(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let c = t.colors;
+        let current = self.tab;
+        let modules = ModuleRegistry::enabled(cx);
+        let kinds: Vec<FeedKind> = modules
+            .iter()
+            .flat_map(|m| m.recent(1, cx))
+            .map(|i| i.kind)
+            .collect();
+        let filters: Vec<_> = FeedKind::TABS
+            .iter()
+            .enumerate()
+            .filter_map(|(i, k)| k.filter(|k| kinds.contains(k)).map(|k| (i, k)))
+            .collect();
+        // Something the user should know about the list, e.g. "Clipboard paused".
+        let status = modules
+            .iter()
+            .filter(|m| m.card_height(cx) == 0.)
+            .find_map(|m| m.status(cx));
+        let label = FeedKind::TABS[current].map_or("Recent", |k| FeedKind::tab_label(Some(k)));
+        div()
+            .mt(px(SECTION_GAP))
+            .h(px(RECENT_HEAD_H))
+            .pl(px(10.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_between()
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .t_body_md()
-                    // Static caret: no blink timer, so an idle open popover costs no frames.
-                    .when(!empty || focused, |d| {
-                        d.text_color(c.on_surface).child(self.query.view(
-                            focused,
-                            selection_color(c.accent),
-                            div().flex_none().w(px(1.5)).h(px(15.)).bg(c.primary),
-                        ))
-                    })
-                    .when(empty, |d| {
-                        d.child(
-                            div()
-                                .pl(px(2.))
-                                .truncate()
-                                .text_color(c.on_surface_variant)
-                                .child("Search clips, voice, shots, or run command…"),
-                        )
+                    .t_label_sm()
+                    .text_color(c.on_surface_variant)
+                    .child(match status {
+                        Some(s) => SharedString::from(format!("{label} · {s}")),
+                        None => label.into(),
                     }),
             )
-            .child(keycap(t, "⌘K"))
-    }
-
-    fn deck(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let cards: Vec<_> = ModuleRegistry::enabled(cx)
-            .into_iter()
-            .filter(|m| m.has_card())
-            .map(|m| m.card(window, cx))
-            .collect();
-        let mut rows = Vec::new();
-        let mut it = cards.into_iter();
-        while let Some(a) = it.next() {
-            let b = it.next();
-            rows.push(
-                div()
-                    .flex()
-                    .gap(space::SM)
-                    .child(div().flex_1().min_w_0().flex().flex_col().child(a))
-                    .child(div().flex_1().min_w_0().flex().flex_col().children(b)),
-            );
-        }
-        div().flex().flex_col().gap(space::SM).children(rows)
-    }
-
-    fn tabs(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let entity = cx.entity().downgrade();
-        segmented(
-            t,
-            "feed-tab",
-            FeedKind::TABS.iter().map(|k| FeedKind::tab_label(*k)),
-            self.tab,
-            move |i| {
-                let entity = entity.clone();
-                Box::new(move |_, _, cx| {
-                    let _ = entity.update(cx, |this, cx| {
-                        this.tab = i;
-                        cx.notify();
-                    });
-                })
-            },
-        )
+            .when(filters.len() > 1, |d| {
+                d.child(
+                    div()
+                        .flex()
+                        .gap(px(2.))
+                        .children(filters.into_iter().map(|(i, kind)| {
+                            let on = i == current;
+                            let name = match kind {
+                                FeedKind::Clip => "clipboard",
+                                FeedKind::Voice => "mic",
+                                FeedKind::Shot => "image",
+                                FeedKind::Command => "command",
+                            };
+                            div()
+                                .id(("feed-filter", i))
+                                .size(px(24.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(radius::DEFAULT)
+                                .cursor_pointer()
+                                .when(on, |d| d.bg(c.surface_container_high))
+                                .when(!on, |d| d.hover(|s| s.bg(c.surface_container)))
+                                .tooltip(kestrel_ui::components::tooltip(FeedKind::tab_label(
+                                    Some(kind),
+                                )))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    // A second click shows everything again.
+                                    this.tab = if this.tab == i { 0 } else { i };
+                                    cx.notify();
+                                }))
+                                .child(icon(
+                                    name,
+                                    14.,
+                                    if on { c.on_surface } else { c.on_surface_faint },
+                                ))
+                        })),
+                )
+            })
     }
 
     fn feed_list(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = t.colors;
         let items = self.feed(cx);
-        let frame = div()
-            .id("feed")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .rounded(radius::DEFAULT)
-            .border(HAIRLINE)
-            .border_color(c.outline_variant)
-            .bg(c.surface_container_low);
-        if items.is_empty() {
-            let what = match FeedKind::TABS[self.tab] {
-                Some(FeedKind::Clip) => "Copied text, links and images",
-                Some(FeedKind::Voice) => "Dictations",
-                Some(FeedKind::Shot) => "Screenshots",
-                _ => "Copies, dictations and captures",
-            };
-            return frame.child(
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .justify_center()
-                    .gap(space::XS)
-                    .p(space::LG)
-                    .child(icon("clipboard", 20., c.outline))
-                    .child(
-                        div()
-                            .t_title_md()
-                            .text_color(c.on_surface)
-                            .child("Nothing here yet"),
-                    )
-                    .child(muted(t, format!("{what} will appear here."))),
-            );
-        }
+        let frame = div().id("feed").flex_1().min_h_0().overflow_y_scroll();
+        // ↵ pastes the newest clip: mark which row that is.
+        let main = primary_action(cx)
+            .and_then(|_| items.iter().position(|i| i.kind == FeedKind::Clip))
+            .filter(|_| self.tab == 0);
         let now = SystemTime::now();
         frame.children(items.into_iter().enumerate().map(|(i, item)| {
-            let shortcut = (i < 9).then(|| keycap(t, format!("⌘{}", i + 1)));
             let target = item.clone();
-            div()
-                .id(("feed-row", i))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(space::SM)
-                .px(space::MD)
-                .py(space::SM)
-                .when(i > 0, |d| {
-                    d.border_t(HAIRLINE).border_color(c.outline_variant)
-                })
-                .cursor_pointer()
+            let note = if main == Some(i) {
+                "↵".to_owned()
+            } else {
+                relative_age(item.at, now)
+            };
+            row(t, ("feed-row", i))
                 .hover(|s| s.bg(c.surface_container))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.close(window, cx);
                     open_item(&target, window, cx);
                 }))
-                .child(row_text(
-                    t,
-                    item.icon,
-                    item.title.into(),
-                    item.subtitle.into(),
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(space::XS)
-                        .flex_none()
-                        .child(
-                            div()
-                                .t_mono_sm()
-                                .text_color(c.on_surface_variant)
-                                .child(relative_age(item.at, now)),
-                        )
-                        .children(shortcut),
-                )
+                .child(row_text(t, item.icon, item.title.into()))
+                .child(shortcut(t, note))
         }))
     }
 
@@ -535,15 +547,7 @@ impl PopoverBody {
         let c = t.colors;
         let hits = self.hits(cx).to_vec();
         let selected = self.selected.min(hits.len().saturating_sub(1));
-        let list = div()
-            .id("results")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .rounded(radius::DEFAULT)
-            .border(HAIRLINE)
-            .border_color(c.outline_variant)
-            .bg(c.surface_container_low);
+        let list = div().id("results").flex_1().min_h_0().overflow_y_scroll();
         if hits.is_empty() {
             return list.child(div().p(space::LG).flex().justify_center().child(muted(
                 t,
@@ -551,126 +555,51 @@ impl PopoverBody {
             )));
         }
         list.children(hits.into_iter().enumerate().map(|(i, hit)| {
-            let (icon_name, title, subtitle): (&str, SharedString, SharedString) = match &hit {
-                Hit::Command(cmd) => (cmd.icon, cmd.title.clone(), cmd.subtitle.clone()),
-                Hit::Item(item) => (
-                    item.icon,
-                    item.title.clone().into(),
-                    item.subtitle.clone().into(),
-                ),
+            let (icon_name, title, from): (_, SharedString, String) = match &hit {
+                Hit::Command(cmd) => (cmd.icon, cmd.title.clone(), cmd.subtitle.to_string()),
+                Hit::Item(item) => (item.icon, item.title.clone().into(), item.subtitle.clone()),
             };
-            let active = i == selected;
-            div()
-                .id(("result", i))
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(space::SM)
-                .px(space::MD)
-                .py(space::SM)
-                .when(i > 0, |d| {
-                    d.border_t(HAIRLINE).border_color(c.outline_variant)
-                })
-                .when(active, |d| d.bg(c.surface_container_high))
-                .cursor_pointer()
+            // "Keep Awake · 15m" repeats the title: the tool's name is enough.
+            // Longer notes would squeeze the title out.
+            let from = match from.split(" · ").next() {
+                Some(f) if f.chars().count() <= MAX_SOURCE => f.to_owned(),
+                _ => String::new(),
+            };
+            row(t, ("result", i))
+                .when(i == selected, |d| d.bg(c.surface_container_high))
                 .hover(|s| s.bg(c.surface_container))
                 .on_click(cx.listener(move |this, _, window, cx| this.run_hit(i, window, cx)))
-                .child(row_text(t, icon_name, title, subtitle))
-                .children(active.then(|| keycap(t, "↩")))
+                .child(row_text(t, icon_name, title))
+                .child(shortcut(t, from))
         }))
-    }
-
-    fn footer(
-        &self,
-        t: &Theme,
-        searching: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let c = t.colors;
-        let hint = if searching {
-            "↑↓ Select · ↩ Run"
-        } else {
-            "Tab Filter · ⌘, Settings"
-        };
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .px(space::MD)
-            .py(space::SM)
-            .border_t(HAIRLINE)
-            .border_color(c.outline_variant)
-            .bg(if t.is_dark {
-                c.surface_container_low
-            } else {
-                c.surface_container_lowest
-            })
-            .child(
-                div()
-                    .t_mono_sm()
-                    .text_color(c.on_surface_variant)
-                    .child(hint),
-            )
-            // The first enabled module offering a primary action (clipboard: Paste Latest).
-            .child(
-                match ModuleRegistry::enabled(cx)
-                    .iter()
-                    .find_map(|m| m.primary_action(cx))
-                {
-                    Some(action) => button(
-                        t,
-                        "primary-action",
-                        action.title.clone(),
-                        ButtonKind::Primary,
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.close(window, cx);
-                        (action.run)(window, cx);
-                    })),
-                    None => button(t, "primary-action", "Paste Latest", ButtonKind::Primary)
-                        .opacity(0.4)
-                        .cursor_default(),
-                },
-            )
     }
 }
 
-/// Icon + title + mono subtitle, truncating.
-fn row_text(
-    t: &Theme,
-    icon_name: &str,
-    title: SharedString,
-    subtitle: SharedString,
-) -> impl IntoElement {
-    let c = t.colors;
+/// One line of the recent list or the search results.
+fn row(t: &Theme, id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .h(px(ROW_H))
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_between()
+        .gap(space::MD)
+        .px(px(10.))
+        .rounded(radius::MD)
+        .cursor_pointer()
+        .text_color(t.colors.on_surface)
+}
+
+/// Icon and title, truncating.
+fn row_text(t: &Theme, icon_name: &str, title: SharedString) -> impl IntoElement {
     div()
         .flex()
         .items_center()
-        .gap(space::SM)
+        .gap(px(10.))
         .min_w_0()
-        .child(icon(icon_name, 16., c.on_surface_variant))
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .min_w_0()
-                .child(
-                    div()
-                        .t_title_md()
-                        .text_color(c.on_surface)
-                        .truncate()
-                        .child(title),
-                )
-                .when(!subtitle.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .t_mono_sm()
-                            .text_color(c.on_surface_variant)
-                            .truncate()
-                            .child(subtitle),
-                    )
-                }),
-        )
+        .child(icon(icon_name, 15., t.colors.on_surface_variant))
+        .child(div().t_body_md().truncate().child(title))
 }
 
 /// Commands and recent items matching `query`, best first. The query is prepared once
@@ -714,25 +643,21 @@ impl Focusable for Popover {
 }
 
 impl Render for Popover {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _timer = kestrel_ui::RenderTimer::start("popover");
         let t = Theme::get(cx);
-        let c = t.colors;
-        let header = self.header(&t, cx);
+        let hits = self
+            .body
+            .update(cx, |b, cx| b.searching().then(|| b.hits(cx).len()));
+        let wanted = height(hits, cx);
+        if wanted != self.height {
+            self.height = wanted;
+            window.resize(size(px(WIDTH), px(wanted)));
+        }
+        let footer = self.footer(&t, cx);
         let update = crate::update::popover_banner(&t, cx);
-        div()
+        panel(&t)
             .id("popover")
-            .size_full()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .rounded(radius::LG)
-            .border(HAIRLINE)
-            .border_color(c.outline_variant)
-            .bg(c.surface)
-            .text_color(c.on_surface)
-            .t_body_md()
-            .child(header)
             .children(update)
             // Reused as is unless the body itself was notified or windows were refreshed.
             .child(
@@ -740,6 +665,7 @@ impl Render for Popover {
                     .clone()
                     .cached(StyleRefinement::default().flex_1().min_h_0().w_full()),
             )
+            .child(footer)
     }
 }
 
@@ -747,42 +673,33 @@ impl Render for PopoverBody {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _timer = kestrel_ui::RenderTimer::start("popover-body");
         let t = Theme::get(cx);
-        let searching = !self.query.text().trim().is_empty();
-        let search = self.search_field(&t, window);
-        let body = if searching {
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .child(self.results(&t, cx))
+        let content = div().flex_1().min_h_0().flex().flex_col().p(px(INSET));
+        let (search, content) = if self.searching() {
+            (
+                Some(self.search_field(&t, window)),
+                content.child(self.results(&t, cx)),
+            )
         } else {
-            let deck = self.deck(window, cx);
-            let tabs = self.tabs(&t, cx);
-            let feed = self.feed_list(&t, cx);
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .flex_col()
-                .gap(space::SM)
-                .child(deck)
-                .child(tabs)
-                .child(feed)
-        };
-        let notice = cx
-            .try_global::<crate::AppNotice>()
-            .and_then(|n| n.0.clone())
-            .map(|text| {
-                div()
-                    .px(space::MD)
-                    .py(space::SM)
-                    .border_b(HAIRLINE)
-                    .border_color(t.colors.outline_variant)
-                    .t_body_sm()
-                    .text_color(t.colors.error)
-                    .child(text)
+            let deck = self.deck(&t, window, cx);
+            let any_recent = ModuleRegistry::enabled(cx)
+                .iter()
+                .any(|m| !m.recent(1, cx).is_empty());
+            let content = content.child(deck).when(any_recent, |d| {
+                d.child(self.recent_header(&t, cx))
+                    .child(self.feed_list(&t, cx))
             });
+            (None, content)
+        };
+        let notice = notice(cx).map(|text| {
+            div()
+                .px(space::LG)
+                .py(space::SM)
+                .border_b(HAIRLINE)
+                .border_color(t.colors.outline_variant)
+                .t_body_sm()
+                .text_color(t.colors.error)
+                .child(text)
+        });
         div()
             .id("popover-body")
             .track_focus(&self.focus)
@@ -804,17 +721,7 @@ impl Render for PopoverBody {
             .flex()
             .flex_col()
             .children(notice)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .gap(space::SM)
-                    .p(space::MD)
-                    .child(search)
-                    .child(body),
-            )
-            .child(self.footer(&t, searching, cx))
+            .children(search)
+            .child(content)
     }
 }

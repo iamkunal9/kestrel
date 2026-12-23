@@ -16,7 +16,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0010](0010-workspace-layout-module-traits.md) | Cargo workspace layout and the Module trait | Accepted | 2026-12-19 |
 | [0011](0011-concurrency-gpui-executors.md) | Concurrency: GPUI executors only, Obj-C callbacks bridged through the main run loop | Accepted | 2026-12-19 |
 | [0012](0012-status-item-popover-lifecycle.md) | Hand-rolled NSStatusItem, create/destroy popover, borderless patch for notch HUD | Accepted | 2026-12-19 |
-| [0013](0013-bundled-static-fonts.md) | Bundle four static OFL fonts; Menlo as mono fallback | Accepted | 2026-12-19 |
+| [0013](0013-bundled-static-fonts.md) | Bundle four static OFL fonts; Menlo as mono fallback | Superseded by 0076 | 2026-12-19 |
 | [0014](0014-release-profile-memory-budget-metrics.md) | Release profile, system allocator, phys_footprint budget, proc_pid_rusage metrics, `log` | Accepted (allocator amended by 0030, 0045; opt-level by 0052) | 2026-12-19 |
 | [0015](0015-settings-json-serde.md) | Settings stored as versioned `settings.json` via serde/serde_json | Accepted | 2026-12-19 |
 | [0016](0016-hotkeys-event-tap-paste-permissions.md) | Carbon hotkeys, flagsChanged event tap for hold-fn, CGEventPost paste, one permissions module | Accepted | 2026-12-19 |
@@ -74,6 +74,9 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0072](0072-launcher-file-index.md) | Launcher file search: own pruned index (mmap'd flat file, overlay, FSEvents), no Spotlight; memchr + memmap2 | Accepted | 2026-12-21 |
 | [0073](0073-launcher-window-helper-process-protected-folders.md) | Launcher window and module: index built by a low-priority helper process, protected folders opt-in, ⌘Space next to Spotlight | Accepted | 2026-12-21 |
 | [0074](0074-launcher-hidden-files-settle-folder-hint.md) | Launcher: hidden files off by default, settle 2.5 s before re-indexing, in-launcher Desktop/Documents/Downloads hint | Accepted | 2026-12-21 |
+| [0075](0075-visual-overhaul-shared-chrome-tool-hues-launcher-actions.md) | Visual overhaul: fill instead of borders, one hue per tool, shared action bar, launcher suggestions and ⌘K actions | Accepted | 2026-12-23 |
+| [0076](0076-glass-panels-system-font-one-row-per-tool.md) | Glass panels: one native glass sheet per transient window, ink tokens, system font, one row per tool | Accepted | 2026-12-23 |
+| [0077](0077-menu-bar-panel-three-groups.md) | Menu-bar panel: Keep Awake group, a strip of quick actions, recent items | Accepted | 2026-12-23 |
 
 ## Known decisions without an ADR yet
 - Settled on 2026-12-19 with the user's "use the recommended defaults": cloud voice provider (ADR-0032), clipboard persistence default (ADR-0024), Globe-key onboarding (ADR-0033), product name (ADR-0007).

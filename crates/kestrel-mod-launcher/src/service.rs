@@ -503,8 +503,6 @@ pub struct SearchOutput {
     pub hits: Vec<Hit>,
     /// Bundle id of each app hit (running-state check), `None` for other kinds.
     pub bundle_ids: Vec<Option<String>>,
-    /// Size of each file hit.
-    pub sizes: Vec<Option<u64>>,
     pub elapsed: Duration,
 }
 
@@ -514,7 +512,11 @@ pub fn search(query: String, cancel: Arc<AtomicBool>, cx: &App) -> Option<Task<S
     Some(cx.background_spawn(async move {
         let started = Instant::now();
         let e = read(&engine);
-        let hits = e.search(&query, SEARCH_LIMIT, &cancel);
+        let mut hits = e.search(&query, SEARCH_LIMIT, &cancel);
+        if query.trim().is_empty() {
+            // Most used items come from history, not the index: drop what is gone.
+            hits.retain(|h| h.path.exists());
+        }
         let bundle_ids = hits
             .iter()
             .map(|h| {
@@ -524,18 +526,9 @@ pub fn search(query: String, cancel: Arc<AtomicBool>, cx: &App) -> Option<Task<S
             })
             .collect();
         drop(e);
-        let sizes = hits
-            .iter()
-            .map(|h| {
-                (h.kind == HitKind::File)
-                    .then(|| std::fs::metadata(&h.path).ok().map(|m| m.len()))
-                    .flatten()
-            })
-            .collect();
         SearchOutput {
             hits,
             bundle_ids,
-            sizes,
             elapsed: started.elapsed(),
         }
     }))

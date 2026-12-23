@@ -59,7 +59,7 @@ cp "crates/kestrel-app/assets/$ICON.icns" "$OUT/Contents/Resources/AppIcon.icns"
 # Licences ship inside the app (ADR-0062); regenerate the notices with scripts/notices.sh.
 [[ -f THIRD_PARTY_NOTICES ]] || { echo "missing THIRD_PARTY_NOTICES (run scripts/notices.sh)" >&2; exit 1; }
 mkdir -p "$OUT/Contents/Resources/Licenses"
-cp LICENSE THIRD_PARTY_NOTICES crates/kestrel-ui/assets/fonts/*-OFL.txt "$OUT/Contents/Resources/Licenses/"
+cp LICENSE THIRD_PARTY_NOTICES "$OUT/Contents/Resources/Licenses/"
 cat > "$OUT/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

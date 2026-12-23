@@ -124,7 +124,6 @@ fn main() {
                 close_popover: std::rc::Rc::new(popover::close),
                 toggle_popover: std::rc::Rc::new(toggle_popover_from_hotkey),
                 commands: std::rc::Rc::new(commands::all),
-                telemetry: std::rc::Rc::new(telemetry::footer_view),
                 sync_hotkeys: std::rc::Rc::new(hotkeys::sync),
             });
 
@@ -237,6 +236,9 @@ fn reexec_with_space_efficient_malloc() {
 /// Neutral graphite by default; the macOS accent colour only when the user opts in
 /// (ADR-0046, ADR-0047).
 pub fn apply_accent_setting(cx: &mut App) {
+    cx.set_global(kestrel_ui::theme::GlassSource(|| {
+        !kestrel_platform::reduce_transparency()
+    }));
     use kestrel_ui::theme::{AccentSource, SystemAccent};
     let wanted = kestrel_module_api::settings_ref(cx).is_some_and(|s| s.use_system_accent);
     if wanted {

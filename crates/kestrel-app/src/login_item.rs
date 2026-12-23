@@ -11,7 +11,7 @@ use gpui::{
 };
 use kestrel_module_api::update_settings;
 use kestrel_platform::{LoginItemStatus, login_item};
-use kestrel_ui::components::{ButtonKind, button, checkbox, list_row, muted};
+use kestrel_ui::components::{ButtonKind, button, list_row, muted, switch};
 use kestrel_ui::theme::space;
 use kestrel_ui::{Theme, Typography};
 
@@ -77,7 +77,7 @@ pub fn row(t: &Theme, first: bool, cx: &App) -> impl IntoElement + use<> {
                         )
                         .child(muted(t, "Checking…")),
                 )
-                .child(checkbox(t, false, false)),
+                .child(switch(t, false, false)),
         );
     };
     let error = cx.try_global::<LastError>().and_then(|e| e.0.clone());
@@ -133,7 +133,7 @@ pub fn row(t: &Theme, first: bool, cx: &App) -> impl IntoElement + use<> {
                                 login_item::open_settings()
                             })
                         }))
-                        .child(checkbox(t, checked, usable)),
+                        .child(switch(t, checked, usable)),
                 ),
         )
 }

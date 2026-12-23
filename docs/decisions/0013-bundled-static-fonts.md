@@ -1,6 +1,6 @@
 # 0013. Bundle four static OFL fonts; Menlo as mono fallback
 
-- **Status:** Accepted
+- **Status:** Superseded by 0076
 - **Date:** 2026-12-19
 
 ## Context

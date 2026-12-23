@@ -1,6 +1,6 @@
 //! App icons for launcher rows: rendered by the OS off the main thread, decoded to a
 //! `RenderImage` (never GPUI's asset cache, which is never evicted) and kept in a small
-//! LRU. Files and folders use theme glyphs, never per-file thumbnails (ADR-0073).
+//! LRU. Files and folders get their system icon too, never a content thumbnail (ADR-0076).
 
 use gpui::{App, AppContext, Global, RenderImage};
 use std::collections::{HashMap, VecDeque};
@@ -46,7 +46,7 @@ impl Icons {
     }
 }
 
-/// The icon of the app at `path` if it is loaded; otherwise starts loading it and
+/// The system icon of the item at `path` if it is loaded; otherwise starts loading it and
 /// calls `loaded` on the main thread when it is ready.
 pub fn app_icon(
     path: &Path,

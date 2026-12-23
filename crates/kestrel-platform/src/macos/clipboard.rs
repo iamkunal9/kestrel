@@ -541,8 +541,15 @@ mod tests {
         NSPasteboard::pasteboardWithUniqueName()
     }
 
+    /// AppKit pasteboards are not documented as thread-safe, and tests run in parallel.
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     #[test]
     fn write_marks_own_content_and_read_skips_it() {
+        let _serial = serial();
         let pb = scratch();
         let files = [PathBuf::from("/tmp/a b.txt"), PathBuf::from("/tmp/c.txt")];
         let before = pb.changeCount();
@@ -589,6 +596,7 @@ mod tests {
 
     #[test]
     fn oversized_text_is_skipped_before_conversion() {
+        let _serial = serial();
         let pb = scratch();
         pb.clearContents();
         let item = NSPasteboardItem::new();
@@ -647,6 +655,7 @@ mod tests {
     #[test]
     fn image_with_html_sibling_is_read_as_both() {
         // Browsers' "Copy Image": an <img> fragment beside the PNG.
+        let _serial = serial();
         let pb = scratch();
         pb.clearContents();
         let item = NSPasteboardItem::new();

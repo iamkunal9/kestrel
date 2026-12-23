@@ -11,10 +11,10 @@ use gpui::{
 use kestrel_module_api::{ModuleRegistry, set_module_enabled, settings_ref, update_settings};
 use kestrel_platform::{Permission, permissions};
 use kestrel_ui::components::{
-    ButtonKind, Tone, badge, button, checkbox, icon, icon_tile, keycap, list_group, list_row,
-    muted, section_title,
+    ButtonKind, Tone, badge, button, icon, keycap, list_group, list_row, muted, section_title,
+    switch, tool_tile,
 };
-use kestrel_ui::theme::{HAIRLINE, radius, space};
+use kestrel_ui::theme::{HAIRLINE, chrome, radius, space};
 use kestrel_ui::{Theme, Typography};
 
 #[derive(Default)]
@@ -76,6 +76,7 @@ fn blurb(id: &str) -> &'static str {
         "awake" => {
             "Keep the Mac awake for a while, until a time, or while an app or download runs."
         }
+        "launcher" => "Find apps, files and commands from one search field.",
         "clipboard" => "Searchable clipboard history with pins; paste any clip with a shortcut.",
         "capture" => "Area and full-screen screenshots with annotation, OCR and QR reading.",
         "voice" => "Hold fn to dictate into any app, on-device by default.",
@@ -182,18 +183,14 @@ impl Render for Onboarding {
             .items_center()
             .gap(space::MD)
             .p(space::MD)
-            .rounded(radius::MD)
-            .border(HAIRLINE)
-            .border_color(c.outline_variant)
+            .rounded(radius::LG)
             .bg(c.surface_container_low)
             .child(
                 div()
                     .flex_none()
                     .p(space::SM)
-                    .rounded(radius::DEFAULT)
-                    .bg(c.surface_container_lowest)
-                    .border(HAIRLINE)
-                    .border_color(c.outline_variant)
+                    .rounded(radius::MD)
+                    .bg(c.surface_container_high)
                     .child(icon("kestrel", 18., c.on_surface)),
             )
             .child(
@@ -251,7 +248,7 @@ impl Render for Onboarding {
                             .flex()
                             .items_center()
                             .gap(space::MD)
-                            .child(icon_tile(&t, "kestrel", 44., true))
+                            .child(tool_tile("kestrel", 44.))
                             .child(
                                 div()
                                     .flex()
@@ -265,12 +262,12 @@ impl Render for Onboarding {
                                     )
                                     .child(muted(
                                         &t,
-                                        "Keep-awake, screenshots, dictation and clipboard history in one small native app.",
+                                        "Five everyday tools in one small app: pick the ones you want.",
                                     )),
                             ),
                     )
                     .child(menu_bar_hint)
-                    .child(section_title(&t, "Modules"))
+                    .child(section_title(&t, "Tools"))
                     .child(list_group(&t).children(modules.iter().enumerate().map(|(i, m)| {
                         let id = m.id();
                         let enabled = enabled[i];
@@ -286,7 +283,7 @@ impl Render for Onboarding {
                                             .items_center()
                                             .gap(space::MD)
                                             .min_w_0()
-                                            .child(icon(m.icon(), 18., c.on_surface_variant))
+                                            .child(tool_tile(m.icon(), chrome::TILE_MD))
                                             .child(
                                                 div()
                                                     .flex()
@@ -301,7 +298,7 @@ impl Render for Onboarding {
                                                     .child(muted(&t, blurb(id))),
                                             ),
                                     )
-                                    .child(checkbox(&t, enabled, true)),
+                                    .child(switch(&t, enabled, true)),
                             )
                     })))
                     .child(
@@ -310,7 +307,7 @@ impl Render for Onboarding {
                             .items_center()
                             .justify_between()
                             .child(section_title(&t, "Permissions"))
-                            .child(muted(&t, "Only what enabled modules use")),
+                            .child(muted(&t, "Only what your tools need")),
                     )
                     .child(perms)
                     .children((!bundled).then(|| {
@@ -344,7 +341,7 @@ impl Render for Onboarding {
                                     cx.notify();
                                 }))
                             })
-                            .child(checkbox(&t, bundled && self.launch_at_login, bundled))
+                            .child(switch(&t, bundled && self.launch_at_login, bundled))
                             .child(div().t_body_md().text_color(c.on_surface).child("Launch Kestrel at login")),
                     )
                     .child(

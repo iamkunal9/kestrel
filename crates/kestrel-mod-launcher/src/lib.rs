@@ -96,15 +96,6 @@ impl Module for LauncherModule {
         service::suspend(cx);
     }
 
-    /// The launcher is its own window: no popover card.
-    fn has_card(&self) -> bool {
-        false
-    }
-
-    fn card(&self, _window: &mut Window, _cx: &mut App) -> AnyElement {
-        gpui::IntoElement::into_any_element(gpui::Empty)
-    }
-
     fn settings_pane(&self, window: &mut Window, cx: &mut App) -> AnyElement {
         pane::pane(window, cx)
     }

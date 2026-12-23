@@ -74,18 +74,6 @@ impl EngineConfig {
     }
 }
 
-/// Short label for the popover card ("Apple · On-device").
-pub fn engine_label(s: &VoiceSettings) -> String {
-    match s.engine {
-        EngineKind::Apple => "Apple · On-device".into(),
-        EngineKind::Local => format!(
-            "Local · {}",
-            crate::models::spec_or_default(&s.local_model).name
-        ),
-        EngineKind::Cloud => format!("Cloud · {}", s.cloud_model),
-    }
-}
-
 #[cfg(not(feature = "local"))]
 struct Unavailable(&'static str);
 #[cfg(not(feature = "local"))]

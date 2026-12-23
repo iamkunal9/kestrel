@@ -20,7 +20,7 @@ mod view;
 
 use gpui::{AnyElement, App, SharedString, Window};
 use kestrel_core::{FeedItem, FeedKind};
-use kestrel_module_api::{Command, Hotkey, Module, Permission};
+use kestrel_module_api::{Command, Hotkey, Module, Permission, Tile};
 
 pub use settings::{EngineKind, ID, VoiceSettings};
 
@@ -72,8 +72,18 @@ impl Module for VoiceModule {
         dictation::suspend(cx);
     }
 
-    fn card(&self, window: &mut Window, cx: &mut App) -> AnyElement {
-        view::card_view(window, cx)
+    fn tiles(&self, cx: &App) -> Vec<Tile> {
+        let live = dictation::is_listening(cx);
+        vec![Tile {
+            id: "voice-dictate",
+            icon: "mic",
+            label: if live { "Stop" } else { "Dictate" },
+            live,
+            run: |cx| {
+                kestrel_module_api::shell::close_popover(cx);
+                dictation::toggle(cx);
+            },
+        }]
     }
 
     fn settings_pane(&self, window: &mut Window, cx: &mut App) -> AnyElement {

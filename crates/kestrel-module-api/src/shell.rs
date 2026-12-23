@@ -2,7 +2,7 @@
 //! paste into the previously focused app, open settings, close the popover, flush
 //! module data on quit, and the native view of a GPUI window for platform overlay tweaks.
 
-use gpui::{AnyView, App, Global, Task, Window};
+use gpui::{App, Global, Task, Window};
 use kestrel_platform::{AppInfo, input};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::rc::Rc;
@@ -11,7 +11,6 @@ use std::time::Duration;
 type OpenSettingsFn = Rc<dyn Fn(Option<&'static str>, &mut App)>;
 type AppFn = Rc<dyn Fn(&mut App)>;
 type CommandsFn = Rc<dyn Fn(&App) -> Vec<crate::Command>>;
-type TelemetryFn = Rc<dyn Fn(&mut Window, &mut App) -> Option<AnyView>>;
 
 /// Installed by `kestrel-app` at startup.
 #[derive(Clone)]
@@ -22,9 +21,6 @@ pub struct ShellHooks {
     /// Every runnable command (enabled modules' plus the shell's), as unified search
     /// lists them.
     pub commands: CommandsFn,
-    /// The live "CPU · RAM" readout for a window's footer (`None` when the user turned
-    /// telemetry off). Ticks only while that window is focused (ADR-0048).
-    pub telemetry: TelemetryFn,
     /// Register global shortcuts again (e.g. after the user freed one in System Settings).
     pub sync_hotkeys: AppFn,
 }
@@ -35,12 +31,6 @@ pub fn commands(cx: &App) -> Vec<crate::Command> {
     cx.try_global::<ShellHooks>()
         .map(|h| (h.commands)(cx))
         .unwrap_or_default()
-}
-
-/// "0.2% CPU · 11 MB RAM" view for a footer, or `None` (telemetry off, or no shell).
-pub fn telemetry_view(window: &mut Window, cx: &mut App) -> Option<AnyView> {
-    let hook = cx.try_global::<ShellHooks>()?.telemetry.clone();
-    hook(window, cx)
 }
 
 pub fn sync_hotkeys(cx: &mut App) {
@@ -263,6 +253,15 @@ pub fn native_view(window: &Window) -> Option<*mut std::ffi::c_void> {
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::AppKit(h) => Some(h.ns_view.as_ptr()),
         _ => None,
+    }
+}
+
+/// Put native glass under a transparent panel window (ADR-0076). Call once, while building
+/// the window's root view; does nothing when macOS asks for solid windows.
+pub fn glass_panel(window: &Window, radius: f32, dark: bool) {
+    if let Some(view) = native_view(window) {
+        let backing = kestrel_platform::attach_glass(view, radius, dark);
+        log::info!("panel backing: {backing:?}");
     }
 }
 

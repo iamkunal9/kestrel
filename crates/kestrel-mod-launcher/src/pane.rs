@@ -7,12 +7,12 @@ use crate::window::{DEFAULT_CHORD, HOTKEY_ID};
 use crate::{launcher_settings, set_launcher_settings};
 use gpui::{
     AnyElement, App, AppContext, Entity, Global, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, WindowId, div,
+    SharedString, StatefulInteractiveElement, Styled, Window, WindowId, div, px,
 };
 use kestrel_module_api::{settings_ref, shell};
 use kestrel_ui::components::{
-    ButtonKind, Tone, badge, button, checkbox, keycap, list_group, list_row, muted, pane_header,
-    section_title,
+    ButtonKind, Tone, badge, button, keycap, list_group, list_row, muted, pane_header,
+    section_title, switch,
 };
 use kestrel_ui::text_field::TextField;
 use kestrel_ui::theme::space;
@@ -135,17 +135,21 @@ pub fn pane(window: &mut Window, cx: &mut App) -> AnyElement {
                         .flex()
                         .flex_col()
                         .min_w_0()
-                        .child(
-                            div()
-                                .t_body_md()
-                                .text_color(c.error)
-                                .child("⌘Space is taken by Spotlight"),
-                        )
+                        .child(div().t_body_md().text_color(c.error).child(if spotlight {
+                            "⌘Space is taken by Spotlight"
+                        } else {
+                            "⌘Space is already used by another app"
+                        }))
                         .child(muted(
                             &t,
-                            "Turn off “Show Spotlight search” in System Settings › Keyboard › \
-                             Keyboard Shortcuts… › Spotlight, then click Try Again. Or choose \
-                             another shortcut.",
+                            if spotlight {
+                                "Turn off “Show Spotlight search” in System Settings › \
+                                 Keyboard › Keyboard Shortcuts… › Spotlight, then click Try \
+                                 Again. Or choose another shortcut."
+                            } else {
+                                "Quit or change the app that uses it (another copy of Kestrel, \
+                                 perhaps), then click Try Again. Or choose another shortcut."
+                            },
                         )),
                 )
                 .child(
@@ -189,7 +193,7 @@ pub fn pane(window: &mut Window, cx: &mut App) -> AnyElement {
             )
             .child(
                 div()
-                    .t_mono_sm()
+                    .t_body_sm()
                     .text_color(c.on_surface_variant)
                     .child(value),
             )
@@ -234,7 +238,10 @@ pub fn pane(window: &mut Window, cx: &mut App) -> AnyElement {
                     "Your home folder, minus caches, dependencies, hidden folders and ~/Library. \
                      Built by a short-lived low-priority helper, then kept current from file \
                      system events.",
-                ))
+                )
+                // Zero basis: wrap beside the button instead of pushing it out.
+                .flex_1()
+                .w(px(0.)))
                 .child(
                     button(
                         &t,
@@ -267,7 +274,7 @@ pub fn pane(window: &mut Window, cx: &mut App) -> AnyElement {
                             )
                             .child(muted(&t, format!("~/{}", p.rel_path()))),
                     )
-                    .child(checkbox(&t, on, true)),
+                    .child(switch(&t, on, true)),
             )
     }));
 
@@ -319,7 +326,7 @@ pub fn pane(window: &mut Window, cx: &mut App) -> AnyElement {
                                          skipped.",
                                     )),
                             )
-                            .child(checkbox(&t, prefs.include_hidden, true)),
+                            .child(switch(&t, prefs.include_hidden, true)),
                     ),
             ),
         )

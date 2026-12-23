@@ -140,19 +140,11 @@ used.add("Apache-2.0")
 used.add("MIT")
 
 notice = "crates/kestrel-ui/assets/NOTICE.md"
-lines += ["Fonts and icons", "===============", ""]
+lines += ["Icons", "=====", ""]
 lines.append("Paths are relative to crates/kestrel-ui/assets/.")
 lines += [l for l in open(notice).read().splitlines() if l and not l.startswith("# ")]
 lines.append("")
 used.add("ISC")
-fonts = "crates/kestrel-ui/assets/fonts"
-for f in sorted(os.listdir(fonts)):
-    if f.endswith("-OFL.txt"):
-        name = f[:-len("-OFL.txt")]
-        lines += [f"--- {name}: SIL Open Font License 1.1 ({fonts}/{f}) ---", ""]
-        lines += open(os.path.join(fonts, f), encoding="utf-8").read().rstrip().splitlines()
-        lines.append("")
-
 lines += ["Licence texts", "=============", ""]
 missing = []
 for lic in sorted(used):

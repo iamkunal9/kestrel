@@ -5,21 +5,23 @@
 //! pointer, closed by Esc, a result being opened, or clicking elsewhere. Typing searches
 //! on a background thread; each keystroke cancels the previous query.
 
-use crate::results::{self, CAPS, Filter, Row, Section};
+use crate::results::{self, Action, CAPS, Filter, Row, Section};
 use crate::service::{self, IndexState, SearchOutput};
 use crate::{HitKind, ID};
 use gpui::{
-    AnyView, App, AppContext, Bounds, ClipboardItem, Context, DisplayId, FocusHandle, Focusable,
-    Global, InteractiveElement, IntoElement, KeyDownEvent, ObjectFit, ParentElement, Render,
-    ScrollHandle, SharedString, StatefulInteractiveElement, Styled, StyledImage, Task, Window,
+    App, AppContext, Bounds, ClipboardItem, Context, DisplayId, FocusHandle, Focusable, Global,
+    InteractiveElement, IntoElement, KeyDownEvent, ObjectFit, ParentElement, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, StyledImage, Task, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, img,
     point, prelude::FluentBuilder, px, size,
 };
 use kestrel_core::PreparedQuery;
 use kestrel_module_api::{Command, shell};
-use kestrel_ui::components::{ButtonKind, button, icon, keycap, muted};
-use kestrel_ui::line_edit::{Edit, LineEdit, selection_color};
-use kestrel_ui::theme::{HAIRLINE, launcher as tokens, radius, space};
+use kestrel_ui::components::{
+    action_bar, bar_action, icon_tile, muted, panel, search_header, shortcut,
+};
+use kestrel_ui::line_edit::{Edit, LineEdit};
+use kestrel_ui::theme::{HAIRLINE, chrome, launcher as tokens, radius, space};
 use kestrel_ui::{Theme, Typography};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -31,6 +33,15 @@ pub const HOTKEY_ID: &str = "launcher.toggle";
 pub const DEFAULT_CHORD: &str = "cmd-space";
 /// Commands matched per query (the list shows a few under All).
 const MAX_COMMANDS: usize = 30;
+/// Commands offered before anything is typed, below the most used items (ADR-0075).
+const SUGGESTED: [&str; 6] = [
+    "awake.stop",
+    "awake.start_indefinite",
+    "capture.area",
+    "capture.ocr",
+    "voice.start",
+    "clipboard.open",
+];
 
 #[derive(Default)]
 struct WindowState {
@@ -77,7 +88,7 @@ pub fn open(cx: &mut App) {
         .and_then(|id| displays.iter().find(|d| d.id == id))
         .or(displays.first())
         .copied();
-    let win = size(px(tokens::WIDTH), px(tokens::HEIGHT));
+    let win = size(px(tokens::WIDTH), px(height(false, cx)));
     let bounds = match active {
         Some(d) => {
             let x = ((d.width - tokens::WIDTH) / 2.).max(0.);
@@ -125,6 +136,22 @@ pub fn open(cx: &mut App) {
     .detach();
 }
 
+/// Small until something is typed: it covers less of the user's work, and the short list
+/// of suggestions looks deliberate rather than empty.
+fn height(grown: bool, cx: &App) -> f32 {
+    let list = if grown {
+        tokens::HEIGHT
+    } else {
+        tokens::COMPACT
+    };
+    let hint = if crate::launcher_settings(cx).wants_folder_hint() {
+        tokens::HINT_H
+    } else {
+        0.
+    };
+    list + hint
+}
+
 pub struct Launcher {
     focus: FocusHandle,
     query: String,
@@ -141,16 +168,22 @@ pub struct Launcher {
     pending: Option<Task<()>>,
     generation: u64,
     scroll: ScrollHandle,
-    telemetry: Option<AnyView>,
     /// Bundle ids of running apps, sampled when the window opens.
     running: HashSet<String>,
     home: PathBuf,
+    /// Highlighted line of the open ⌘K actions menu.
+    actions: Option<usize>,
+    /// The window has grown to its full height (it does so once, on the first key).
+    grown: bool,
+    /// The height last asked for.
+    height: f32,
 }
 
 impl Launcher {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        shell::glass_panel(window, radius::PANEL, Theme::get(cx).is_dark);
         // Close when another app or window takes focus (click outside).
         cx.observe_window_activation(window, |_, window, cx| {
             if !window.is_window_active() {
@@ -188,11 +221,13 @@ impl Launcher {
             pending: None,
             generation: 0,
             scroll: ScrollHandle::new(),
-            telemetry: shell::telemetry_view(window, cx),
             running: kestrel_platform::input::running_bundle_ids()
                 .into_iter()
                 .collect(),
             home: service::home(),
+            actions: None,
+            grown: false,
+            height: height(false, cx),
         };
         this.run_query(cx);
         this
@@ -247,6 +282,8 @@ impl Launcher {
     }
 
     fn relayout(&mut self) {
+        // The rows change under it, so an open menu would act on something else.
+        self.actions = None;
         let kinds: Vec<HitKind> = self
             .output
             .as_ref()
@@ -286,36 +323,50 @@ impl Launcher {
         cx.notify();
     }
 
-    /// ↵ opens (an app is launched or brought forward), ⌘↵ reveals in Finder; a Kestrel
-    /// command runs.
-    fn activate(&mut self, item: usize, reveal: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(row) = results::row_of_item(&self.rows, item).map(|r| self.rows[r]) else {
+    /// The selected row, if any.
+    fn current(&self) -> Option<Row> {
+        results::row_of_item(&self.rows, self.selected).map(|r| self.rows[r])
+    }
+
+    /// What can be done with the selected row; the first is what ↵ does.
+    fn available(&self) -> &'static [Action] {
+        self.current().map_or(&[], Action::of)
+    }
+
+    /// Run `action` on the selected row and close.
+    fn perform(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.available().contains(&action) {
             return;
-        };
-        match row {
-            Row::Hit(i) => {
+        }
+        match self.current() {
+            Some(Row::Hit(i)) => {
                 let Some(hit) = self.output.as_ref().and_then(|o| o.hits.get(i)).cloned() else {
                     return;
                 };
                 self.close(window, cx);
-                log::info!(
-                    "launcher: {} a {:?} result",
-                    if reveal { "revealed" } else { "opened" },
-                    hit.kind
-                );
-                if !reveal {
-                    service::record_open(hit.path.clone(), cx);
-                }
-                cx.background_spawn(async move {
-                    if reveal {
-                        kestrel_platform::fsindex::reveal(&hit.path);
-                    } else if let Err(e) = kestrel_platform::fsindex::open(&hit.path) {
-                        log::warn!("launcher: {e}");
+                log::info!("launcher: {action:?} on a {:?} result", hit.kind);
+                match action {
+                    Action::Open | Action::Run => {
+                        service::record_open(hit.path.clone(), cx);
+                        cx.background_spawn(async move {
+                            if let Err(e) = kestrel_platform::fsindex::open(&hit.path) {
+                                log::warn!("launcher: {e}");
+                            }
+                        })
+                        .detach();
                     }
-                })
-                .detach();
+                    Action::Reveal => cx
+                        .background_spawn(async move {
+                            kestrel_platform::fsindex::reveal(&hit.path);
+                        })
+                        .detach(),
+                    Action::CopyPath => cx.write_to_clipboard(ClipboardItem::new_string(
+                        hit.path.display().to_string(),
+                    )),
+                    Action::CopyName => cx.write_to_clipboard(ClipboardItem::new_string(hit.name)),
+                }
             }
-            Row::Command(i) => {
+            Some(Row::Command(i)) => {
                 let Some(cmd) = self.commands.get(i).cloned() else {
                     return;
                 };
@@ -323,26 +374,76 @@ impl Launcher {
                 log::info!("launcher: ran a Kestrel command");
                 (cmd.run)(window, cx);
             }
-            Row::Header(_) => {}
+            Some(Row::Header(_)) | None => {}
         }
+    }
+
+    /// ↵ on the selected row.
+    fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(&action) = self.available().first() {
+            self.perform(action, window, cx);
+        }
+    }
+
+    fn toggle_actions(&mut self, cx: &mut Context<Self>) {
+        self.actions = match self.actions {
+            None if !self.available().is_empty() => Some(0),
+            _ => None,
+        };
+        cx.notify();
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
         let m = k.modifiers;
-        match k.key.as_str() {
+        let key = k.key.as_str();
+        // Shortcuts that work with the actions menu open or closed.
+        match key {
+            "k" if m.platform => {
+                self.toggle_actions(cx);
+                return cx.stop_propagation();
+            }
+            "enter" if m.platform => {
+                cx.stop_propagation();
+                return self.perform(Action::Reveal, window, cx);
+            }
+            "c" if m.platform && m.shift => {
+                cx.stop_propagation();
+                return self.perform(Action::CopyPath, window, cx);
+            }
+            _ => {}
+        }
+        // The open menu takes the keyboard, except ⌘ keys (⌘W, ⌘Q, ⌘,).
+        if let Some(at) = self.actions {
+            if m.platform {
+                return;
+            }
+            let list = self.available();
+            match key {
+                "up" => self.actions = Some(results::step(at, false, list.len())),
+                "down" => self.actions = Some(results::step(at, true, list.len())),
+                "enter" => {
+                    if let Some(&action) = list.get(at) {
+                        self.perform(action, window, cx);
+                    }
+                }
+                "escape" => self.actions = None,
+                _ => {}
+            }
+            cx.stop_propagation();
+            return cx.notify();
+        }
+        match key {
             "escape" => return self.close(window, cx),
             "up" => self.move_selection(false, cx),
             "down" => self.move_selection(true, cx),
-            "enter" => return self.activate(self.selected, m.platform, window, cx),
+            "enter" => return self.activate(window, cx),
             "tab" => self.set_filter(self.filter.cycle(m.shift), cx),
             key if m.platform && matches!(key, "1" | "2" | "3" | "4") => {
                 if let Some(f) = key.parse().ok().and_then(Filter::from_digit) {
                     self.set_filter(f, cx);
                 }
             }
-            // ⌘K: actions menu, reserved (not built yet).
-            "k" if m.platform => {}
             // ⌘W, ⌘Q, ⌘, reach the window_keys bindings; editing keys go to the field.
             key => {
                 let edit = self.edit.handle(key, k.key_char.as_deref(), m.into(), || {
@@ -366,131 +467,36 @@ impl Launcher {
 
     // ---------------------------------------------------------------- drawing
 
-    fn search_bar(&self, t: &Theme, window: &Window, cx: &App) -> impl IntoElement + use<> {
-        let c = t.colors;
-        let focused = self.focus.is_focused(window);
-        let empty = self.query.is_empty();
-        let chord = shell::hotkey_label(HOTKEY_ID, cx).unwrap_or_else(|| "⌘Space".to_owned());
-        div()
-            .flex()
-            .items_center()
-            .gap(space::MD)
-            .px(space::LG)
-            .py(space::MD)
-            .bg(c.surface_container_low)
-            .border_b(HAIRLINE)
-            .border_color(c.outline_variant)
-            .child(
-                div()
-                    .flex_none()
-                    .size(tokens::LOGO_TILE)
-                    .rounded(radius::MD)
-                    .bg(c.accent)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(icon("kestrel", tokens::LOGO_ICON, c.on_accent)),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap(space::SM)
-                    .child(icon("search", tokens::SEARCH_ICON, c.on_surface_variant))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .overflow_hidden()
-                            .t_body_md()
-                            // Static caret: no blink timer, so an idle open window costs no
-                            // frames.
-                            .when(!empty || focused, |d| {
-                                d.text_color(c.on_surface).child(
-                                    self.edit.view(
-                                        focused,
-                                        selection_color(c.accent),
-                                        div()
-                                            .flex_none()
-                                            .w(tokens::CARET_W)
-                                            .h(tokens::CARET_H)
-                                            .bg(c.primary),
-                                    ),
-                                )
-                            })
-                            .when(empty, |d| {
-                                d.child(
-                                    div()
-                                        .pl(space::XS)
-                                        .truncate()
-                                        .text_color(c.on_surface_variant)
-                                        .child("Search apps, files, folders, or Kestrel commands…"),
-                                )
-                            }),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(space::XS)
-                    .child(keycap(t, chord))
-                    .child(keycap(t, "Esc")),
-            )
-    }
-
-    fn chips(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// Index state (only while it is not ready) and the scope Tab cycles through.
+    fn scope(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let c = t.colors;
         let status = match service::state(cx) {
-            Some(IndexState::Ready) => "Instant Index",
-            Some(IndexState::Building) => "Indexing…",
-            Some(IndexState::Opening) | None => "Opening index…",
-            Some(IndexState::Failed(_)) => "Index unavailable",
+            Some(IndexState::Ready) => None,
+            Some(IndexState::Building) => Some("Indexing files…"),
+            Some(IndexState::Opening) | None => Some("Opening index…"),
+            Some(IndexState::Failed(_)) => Some("Index unavailable"),
         };
         div()
             .flex()
             .items_center()
-            .justify_between()
-            .gap(space::MD)
-            .px(space::LG)
-            .py(space::SM)
-            .border_b(HAIRLINE)
-            .border_color(c.outline_variant)
-            .child(div().flex().items_center().gap(space::XS).children(
-                Filter::ALL.into_iter().map(|f| {
-                    let active = f == self.filter;
-                    div()
-                        .id(("launcher-chip", f.index()))
-                        .px(space::MD)
-                        .py(tokens::CHIP_PAD_Y)
-                        .rounded_full()
-                        .t_label_sm()
-                        .cursor_pointer()
-                        .when(active, |d| d.bg(c.accent).text_color(c.on_accent))
-                        .when(!active, |d| {
-                            d.bg(c.surface_container)
-                                .text_color(c.on_surface_variant)
-                                .hover(|s| s.text_color(c.on_surface))
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_filter(f, cx)))
-                        .child(f.label())
-                }),
-            ))
+            .gap(space::SM)
+            .min_w_0()
             .child(
-                div()
-                    .t_mono_sm()
-                    .text_color(c.on_surface_variant)
-                    .child(status),
+                bar_action(
+                    t,
+                    "launcher-scope",
+                    self.filter.label(),
+                    "Tab",
+                    self.filter != Filter::All,
+                )
+                .on_click(
+                    cx.listener(|this, _, _, cx| this.set_filter(this.filter.cycle(false), cx)),
+                ),
             )
+            .children(status.map(|s| div().t_body_sm().text_color(c.on_surface_variant).child(s)))
     }
 
     fn list(&mut self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let c = t.colors;
         let frame = div()
             .id("launcher-results")
             .flex_1()
@@ -499,8 +505,7 @@ impl Launcher {
             .track_scroll(&self.scroll)
             .p(space::SM)
             .flex()
-            .flex_col()
-            .gap(space::XS);
+            .flex_col();
         if self.rows.is_empty() {
             let building = matches!(
                 service::state(cx),
@@ -523,7 +528,7 @@ impl Launcher {
                     .p(space::LG)
                     .flex()
                     .justify_center()
-                    .child(muted(t, text).text_color(c.on_surface_variant)),
+                    .child(muted(t, text)),
             );
         }
         let selected_row = results::row_of_item(&self.rows, self.selected);
@@ -531,7 +536,10 @@ impl Launcher {
         let mut children = Vec::with_capacity(self.rows.len());
         for (ix, row) in self.rows.clone().into_iter().enumerate() {
             let el = match row {
-                Row::Header(section) => header(t, section).into_any_element(),
+                Row::Header(Section::Commands) if self.query.trim().is_empty() => {
+                    header(t, "Suggestions").into_any_element()
+                }
+                Row::Header(section) => header(t, section.title()).into_any_element(),
                 Row::Hit(i) => {
                     let n = item;
                     item += 1;
@@ -559,71 +567,63 @@ impl Launcher {
         selected: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let c = t.colors;
         let Some(out) = self.output.as_ref() else {
             return row_frame(t, ix, selected);
         };
         let hit = &out.hits[hit_ix];
-        let location = results::tilde(&hit.path, &self.home);
-        let (tile, subtitle, hint): (gpui::AnyElement, String, String) = match hit.kind {
-            HitKind::App => {
-                let running = out.bundle_ids[hit_ix]
-                    .as_ref()
-                    .is_some_and(|id| self.running.contains(id));
-                let entity = cx.entity().downgrade();
-                let image = crate::icons::app_icon(
-                    &hit.path,
-                    move |cx| {
-                        let _ = entity.update(cx, |_, cx| cx.notify());
-                    },
-                    cx,
-                );
-                let tile = match image {
-                    Some(image) => img(image)
-                        .size(tokens::TILE)
-                        .flex_none()
-                        .object_fit(ObjectFit::Contain)
-                        .into_any_element(),
-                    None => tile(t, "app-window", c.on_surface_variant).into_any_element(),
-                };
-                let subtitle = if running {
-                    format!("{location} · Running")
-                } else {
-                    location
-                };
-                let hint = if selected && running {
-                    "Switch ↵"
-                } else {
-                    "Application"
-                };
-                (tile, subtitle, hint.to_owned())
-            }
-            HitKind::Folder => (
-                tile(t, "folder", c.action).into_any_element(),
-                format!("{location} · Folder"),
-                "⌘↵ Reveal".to_owned(),
-            ),
-            HitKind::Bundle => (
-                tile(t, "package", c.on_surface_variant).into_any_element(),
-                format!("{location} · Package"),
-                "⌘↵ Reveal".to_owned(),
-            ),
-            HitKind::File => (
-                tile(t, "file", c.on_surface_variant).into_any_element(),
-                match out.sizes[hit_ix] {
-                    Some(bytes) => format!("{location} · {}", results::size_label(bytes)),
-                    None => location,
+        let location = hit
+            .path
+            .parent()
+            .map(|p| results::tilde(p, &self.home))
+            .unwrap_or_default();
+        // The Mac's own icon for every item: it says what kind of thing this is.
+        let entity = cx.entity().downgrade();
+        let image = crate::icons::app_icon(
+            &hit.path,
+            move |cx| {
+                let _ = entity.update(cx, |_, cx| cx.notify());
+            },
+            cx,
+        );
+        let tile = match image {
+            Some(image) => img(image)
+                .size(px(tokens::TILE))
+                .flex_none()
+                .object_fit(ObjectFit::Contain)
+                .into_any_element(),
+            None => icon_tile(
+                t,
+                match hit.kind {
+                    HitKind::App => "app-window",
+                    HitKind::Folder => "folder",
+                    HitKind::Bundle => "package",
+                    HitKind::File => "file",
                 },
-                "File".to_owned(),
-            ),
+                tokens::TILE,
+            )
+            .into_any_element(),
+        };
+        let running = out.bundle_ids[hit_ix]
+            .as_ref()
+            .is_some_and(|id| self.running.contains(id));
+        // Apps sit in a handful of well-known folders: their location is noise.
+        let detail = match (hit.kind, running) {
+            (HitKind::App, true) => "Running".to_owned(),
+            (HitKind::App, false) => String::new(),
+            _ => location,
         };
         row_frame(t, ix, selected)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.selected = item;
-                this.activate(item, false, window, cx)
+                this.activate(window, cx)
             }))
-            .child(row_body(t, tile, hit.name.clone().into(), subtitle.into()))
-            .child(hint_el(t, hint, selected))
+            .child(row_body(
+                t,
+                tile,
+                hit.name.clone().into(),
+                detail.into(),
+                selected,
+            ))
     }
 
     fn command_row(
@@ -635,42 +635,88 @@ impl Launcher {
         selected: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let c = t.colors;
         let cmd = &self.commands[cmd_ix];
-        let hint = shell::hotkey_label(cmd.id, cx).unwrap_or_else(|| "Command".to_owned());
+        let hint = shell::hotkey_label(cmd.id, cx).map(|keys| shortcut(t, keys));
         row_frame(t, ix, selected)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.selected = item;
-                this.activate(item, false, window, cx)
+                this.activate(window, cx)
             }))
             .child(row_body(
                 t,
-                tile(t, cmd.icon, c.action).into_any_element(),
+                icon_tile(t, cmd.icon, tokens::TILE).into_any_element(),
                 cmd.title.clone(),
-                cmd.subtitle.clone(),
+                SharedString::default(),
+                selected,
             ))
-            .child(hint_el(t, hint, selected))
+            .children(hint)
     }
 
-    fn footer(&self, t: &Theme) -> impl IntoElement + use<> {
-        let c = t.colors;
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(space::MD)
-            .px(space::LG)
-            .py(space::SM)
-            .bg(c.surface_container_low)
-            .border_t(HAIRLINE)
-            .border_color(c.outline_variant)
-            .child(
+    fn footer(&self, t: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let main = self.available().first().copied();
+        action_bar(t)
+            .pl(space::SM)
+            .child(self.scope(t, cx))
+            .children(main.map(|a| {
                 div()
-                    .t_mono_sm()
-                    .text_color(c.on_surface_variant)
-                    .child("↵ Open · ⌘↵ Reveal · ⌘K Actions"),
-            )
-            .children(self.telemetry.clone())
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .child(
+                        bar_action(t, "launcher-main", a.label(), a.keys(), true)
+                            .on_click(cx.listener(|this, _, window, cx| this.activate(window, cx))),
+                    )
+                    .child(
+                        bar_action(t, "launcher-actions", "Actions", "⌘K", false)
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_actions(cx))),
+                    )
+            }))
+    }
+
+    /// The ⌘K menu, floating above the action bar.
+    fn actions_menu(&self, t: &Theme, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let at = self.actions?;
+        let c = t.colors;
+        let list = self.available();
+        Some(
+            div()
+                .id("launcher-actions-menu")
+                .occlude()
+                .absolute()
+                .right(space::SM)
+                .bottom(chrome::BAR_H + space::SM)
+                .w(tokens::ACTIONS_W)
+                .p(space::XS)
+                .flex()
+                .flex_col()
+                .rounded(radius::LG)
+                .border(HAIRLINE)
+                .border_color(c.outline_variant)
+                .bg(c.raised)
+                .shadow_lg()
+                .children(list.iter().enumerate().map(|(i, &action)| {
+                    div()
+                        .id(("launcher-action", i))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px(space::SM)
+                        .py(px(7.))
+                        .rounded(radius::MD)
+                        .cursor_pointer()
+                        .t_label_lg()
+                        .text_color(c.on_surface)
+                        .when(i == at, |d| d.bg(c.surface_container_high))
+                        .hover(|s| s.bg(c.surface_container_high))
+                        .on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                this.perform(action, window, cx)
+                            }),
+                        )
+                        .child(action.label())
+                        .child(shortcut(t, action.keys()))
+                })),
+        )
     }
 }
 
@@ -681,47 +727,39 @@ fn folder_hint(t: &Theme, cx: &App) -> Option<impl IntoElement + use<>> {
     if !crate::launcher_settings(cx).wants_folder_hint() {
         return None;
     }
-    let c = t.colors;
     Some(
         div()
+            .h(px(tokens::HINT_H))
             .flex()
+            .flex_none()
             .items_center()
             .justify_between()
             .gap(space::MD)
-            .px(space::LG)
-            .py(space::SM)
-            .bg(c.surface_container)
-            .border_t(HAIRLINE)
-            .border_color(c.outline_variant)
-            .child(muted(
-                t,
-                "Desktop, Documents and Downloads aren't searched yet.",
-            ))
+            .pl(space::LG)
+            .pr(space::SM)
+            .child(muted(t, "Also search Desktop, Documents and Downloads?"))
             .child(
                 div()
                     .flex()
+                    .flex_none()
                     .items_center()
-                    .gap(space::SM)
                     .child(
-                        button(
-                            t,
-                            "launcher-folders-later",
-                            "Not now",
-                            ButtonKind::Secondary,
-                        )
-                        .on_click(|_, _, cx| {
-                            crate::set_launcher_settings(cx, |s| s.folder_hint_dismissed = true)
-                        }),
+                        bar_action(t, "launcher-folders-later", "Not Now", "", false).on_click(
+                            |_, _, cx| {
+                                crate::set_launcher_settings(cx, |s| s.folder_hint_dismissed = true)
+                            },
+                        ),
                     )
                     .child(
-                        button(t, "launcher-folders-on", "Search them", ButtonKind::Primary)
-                            .on_click(|_, _, cx| {
+                        bar_action(t, "launcher-folders-on", "Turn On", "", true).on_click(
+                            |_, _, cx| {
                                 crate::set_launcher_settings(cx, |s| {
                                     for p in crate::config::COMMON {
                                         s.set(p, true);
                                     }
                                 })
-                            }),
+                            },
+                        ),
                     ),
             ),
     )
@@ -739,10 +777,17 @@ fn forget(window: &Window, cx: &mut App) {
     service::window_closed(cx);
 }
 
-/// Kestrel commands matching `query`, best first (none for an empty query).
+/// Kestrel commands matching `query`, best first; a few suggestions for an empty query.
 fn matching_commands(query: &str, cx: &App) -> Vec<Command> {
     if query.trim().is_empty() {
-        return Vec::new();
+        let mut all = shell::commands(cx);
+        all.retain(|c| SUGGESTED.contains(&c.id));
+        all.sort_by_key(|c| SUGGESTED.iter().position(|id| *id == c.id));
+        // While a session runs, offer to end it rather than to start another.
+        if all.iter().any(|c| c.id == "awake.stop") {
+            all.retain(|c| c.id != "awake.start_indefinite");
+        }
+        return all;
     }
     let q = PreparedQuery::new(query);
     let mut scored: Vec<(i32, Command)> = shell::commands(cx)
@@ -758,13 +803,14 @@ fn matching_commands(query: &str, cx: &App) -> Vec<Command> {
         .collect()
 }
 
-fn header(t: &Theme, section: Section) -> impl IntoElement {
+fn header(t: &Theme, title: &'static str) -> impl IntoElement {
     div()
-        .px(space::MD)
-        .pt(space::XS)
+        .px(space::SM)
+        .pt(space::SM)
+        .pb(space::XS)
         .t_label_sm()
         .text_color(t.colors.on_surface_variant)
-        .child(section.title())
+        .child(title)
 }
 
 fn row_frame(t: &Theme, ix: usize, selected: bool) -> gpui::Stateful<gpui::Div> {
@@ -773,87 +819,53 @@ fn row_frame(t: &Theme, ix: usize, selected: bool) -> gpui::Stateful<gpui::Div> 
         .id(("launcher-row", ix))
         .w_full()
         .flex()
+        .flex_none()
         .items_center()
         .justify_between()
         .gap(space::MD)
-        .px(space::MD)
-        .py(space::SM)
+        .px(space::SM)
+        .py(px(7.))
         .rounded(radius::LG)
-        .border(HAIRLINE)
         .cursor_pointer()
-        .when(selected, |d| {
-            d.bg(c.surface_container).border_color(c.action)
-        })
-        .when(!selected, |d| {
-            d.border_color(gpui::transparent_black())
-                .hover(|s| s.bg(c.surface_container_low))
-        })
+        .when(selected, |d| d.bg(c.surface_container_high))
+        .when(!selected, |d| d.hover(|s| s.bg(c.surface_container)))
 }
 
-fn tile(t: &Theme, name: &str, color: gpui::Hsla) -> gpui::Div {
-    div()
-        .flex_none()
-        .size(tokens::TILE)
-        .rounded(radius::MD)
-        .bg(t.colors.surface_container)
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(icon(name, tokens::TILE_ICON, color))
-}
-
+/// Icon, name, and the location dimmed on the same line.
 fn row_body(
     t: &Theme,
     tile: gpui::AnyElement,
     title: SharedString,
-    subtitle: SharedString,
+    detail: SharedString,
+    selected: bool,
 ) -> impl IntoElement {
     let c = t.colors;
     div()
         .flex()
+        .flex_1()
         .items_center()
         .gap(space::MD)
         .min_w_0()
         .child(tile)
         .child(
             div()
-                .flex()
-                .flex_col()
-                .min_w_0()
-                .child(
-                    div()
-                        .t_label_lg()
-                        .text_color(c.on_surface)
-                        .truncate()
-                        .child(title),
-                )
-                .when(!subtitle.is_empty(), |d| {
-                    d.child(
-                        div()
-                            .t_mono_sm()
-                            .text_color(c.on_surface_variant)
-                            .truncate()
-                            .child(subtitle),
-                    )
-                }),
+                .flex_none()
+                .max_w(tokens::NAME_MAX)
+                .t_label_lg()
+                .text_color(c.on_surface)
+                .truncate()
+                .child(title),
         )
-}
-
-/// Right-hand hint; the selected row's is an accent badge.
-fn hint_el(t: &Theme, text: String, selected: bool) -> impl IntoElement {
-    let c = t.colors;
-    div()
-        .flex_none()
-        .t_mono_sm()
-        .when(selected, |d| {
-            d.px(space::SM)
-                .py(tokens::CHIP_PAD_Y)
-                .rounded(radius::SM)
-                .bg(c.accent)
-                .text_color(c.on_accent)
+        .when(!detail.is_empty(), |d| {
+            d.child(
+                muted(t, detail)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    // Secondary text is too faint on the selection fill.
+                    .when(selected, |d| d.text_color(c.on_surface)),
+            )
         })
-        .when(!selected, |d| d.text_color(c.on_surface_variant))
-        .child(text)
 }
 
 impl Focusable for Launcher {
@@ -866,11 +878,23 @@ impl Render for Launcher {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _timer = kestrel_ui::RenderTimer::start("launcher");
         let t = Theme::get(cx);
-        let c = t.colors;
-        let search = self.search_bar(&t, window, cx);
-        let chips = self.chips(&t, cx);
+        // Grows once and stays: no jitter as results come and go.
+        self.grown |= !self.query.is_empty();
+        let wanted = height(self.grown, cx);
+        if wanted != self.height {
+            self.height = wanted;
+            window.resize(size(px(tokens::WIDTH), px(wanted)));
+        }
+        let search = search_header(
+            &t,
+            &self.edit,
+            self.focus.is_focused(window),
+            "Search apps, files and commands…",
+        );
         let list = self.list(&t, cx);
-        div()
+        let footer = self.footer(&t, cx);
+        let menu = self.actions_menu(&t, cx);
+        panel(&t)
             .id("launcher")
             .track_focus(&self.focus)
             // ⌘W/⌘Q/⌘, (window_keys); ⌘W closes like Esc.
@@ -881,20 +905,10 @@ impl Render for Launcher {
                 }),
             )
             .on_key_down(cx.listener(Self::on_key))
-            .size_full()
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .rounded(radius::XL)
-            .border(HAIRLINE)
-            .border_color(c.outline_variant)
-            .bg(c.surface)
-            .text_color(c.on_surface)
-            .t_body_md()
             .child(search)
-            .child(chips)
             .child(list)
             .children(folder_hint(&t, cx))
-            .child(self.footer(&t))
+            .child(footer)
+            .children(menu)
     }
 }

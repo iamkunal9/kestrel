@@ -1,5 +1,5 @@
-//! Kestrel design system (ADR-0006): `design/stitch/DESIGN.md` tokens as Rust, the bundled
-//! fonts (ADR-0013), embedded icons, and the small set of components every surface shares.
+//! Kestrel design system (ADR-0006): `design/stitch/DESIGN.md` tokens as Rust, the system
+//! font (ADR-0076), embedded icons, and the small set of components every surface shares.
 //!
 //! Views must take colors, sizes and fonts from here — never hard-code them.
 
@@ -15,16 +15,10 @@ pub use typography::Typography;
 use gpui::{App, AssetSource, SharedString};
 use std::borrow::Cow;
 
-pub const FONT_SANS: &str = "DM Sans";
-pub const FONT_BODY: &str = "Geist";
-pub const FONT_MONO: &str = "DM Mono";
-
-const FONTS: [&[u8]; 4] = [
-    include_bytes!("../assets/fonts/DMSans-Medium.ttf"),
-    include_bytes!("../assets/fonts/DMSans-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/Geist-Regular.ttf"),
-    include_bytes!("../assets/fonts/DMMono-Medium.ttf"),
-];
+/// The macOS system font (San Francisco) and its fixed-width companion for code
+/// (ADR-0076): nothing to bundle, and text matches the rest of the Mac.
+pub const FONT_UI: &str = ".SystemUIFont";
+pub const FONT_MONO: &str = "Menlo";
 
 macro_rules! icons {
     ($($name:literal),* $(,)?) => {
@@ -111,14 +105,8 @@ impl AssetSource for Assets {
     }
 }
 
-/// Register fonts and install the theme global. Call once at startup.
+/// Install the theme global. Call once at startup.
 pub fn init(mode: ThemeMode, cx: &mut App) {
-    if let Err(err) = cx
-        .text_system()
-        .add_fonts(FONTS.iter().map(|b| Cow::Borrowed(*b)).collect())
-    {
-        eprintln!("kestrel-ui: failed to register fonts: {err:#}");
-    }
     Theme::install(mode, cx);
 }
 
