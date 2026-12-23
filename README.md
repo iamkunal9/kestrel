@@ -1,50 +1,59 @@
 <p align="center">
-  <img src="docs/assets/hero.svg" alt="Kestrel: launcher, keep awake, screenshots and OCR, hold-fn dictation and clipboard history in one menu-bar app" width="100%">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.webp">
+    <img src="docs/assets/hero-dark.webp" width="100%" alt="Kestrel's launcher finding apps, a file and commands for “cal”, next to its menu-bar panel with Keep Awake, capture and dictation buttons and recent clips">
+  </picture>
+</p>
+
+<h1 align="center">Kestrel</h1>
+
+<p align="center">
+  <b>One menu-bar app instead of five.</b><br>
+  Launcher, keep-awake, screenshots, dictation and clipboard history for your Mac.
+</p>
+
+<p align="center">
+  <a href="https://github.com/iamkunal9/kestrel/releases/latest"><b>Download</b></a>
+  &nbsp;·&nbsp; macOS 14+ &nbsp;·&nbsp; Apple silicon &nbsp;·&nbsp; free and open source
 </p>
 
 <p align="center">
   <a href="https://github.com/iamkunal9/kestrel/releases/latest"><img src="https://img.shields.io/github/v/release/iamkunal9/kestrel?label=release&color=2563EB" alt="Latest release"></a>
   <a href="https://github.com/iamkunal9/kestrel/actions/workflows/ci.yml"><img src="https://github.com/iamkunal9/kestrel/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <img src="https://img.shields.io/badge/macOS-14%2B%20·%20Apple%20silicon-111" alt="macOS 14+, Apple silicon">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-111" alt="MIT licence"></a>
 </p>
 
-**Kestrel** is one small native menu-bar app that does the job of five: a launcher, keep-awake, screenshots, dictation and clipboard history. Rust + [GPUI](https://github.com/zed-industries/gpui), no webview, about 12 MB of memory and no CPU while idle.
+About 12 MB of memory. No CPU while idle. No account, no telemetry, no webview: just native Rust and [GPUI](https://github.com/zed-industries/gpui).
 
-## What it does
+## Five tools, one icon
 
-- **Keep awake** — for 15 min, an hour, forever, while an app runs or a download finishes. The screen can still turn off when idle to save power, and optional closed-lid mode keeps working with the lid shut.
-- **Screenshots** — area or full screen, annotate, pin, copy text or QR codes (Apple Vision, on-device). Can blur API keys and emails before you share.
-- **Dictation** — hold <kbd>fn</kbd>, speak, let go: the text is pasted where you type. Apple's on-device engine, offline Parakeet / Cohere models, or your own OpenAI-compatible key.
-- **Clipboard history** — text, links, images and files, searchable, pinnable, encrypted on disk. Password-manager copies are never written to disk.
-- **Launcher** — <kbd>⌘ Space</kbd> finds apps, files, folders and Kestrel commands as you type, from its own index of file names (never contents; works with Spotlight indexing off). Skips `node_modules`, `.git`, build folders and hidden files. Desktop, Documents and Downloads are searched once you allow it.
+| Tool | What it does |
+|---|---|
+| **Launcher**<br><kbd>⌘ Space</kbd> | Finds apps, files, folders and commands as you type. It has its own index of file names (never contents), so it works even with Spotlight indexing off. |
+| **Keep awake**<br>from the panel | For 15 minutes, an hour, forever, while an app runs or until a download finishes. The screen can still turn off to save power, and an optional mode keeps going with the lid shut. |
+| **Screenshots**<br><kbd>⇧ ⌘ 2</kbd> area<br><kbd>⇧ ⌘ 1</kbd> screen<br><kbd>⌃ ⌥ ⌘ O</kbd> text | Annotate, pin, and blur API keys and emails before you share. Copy text or QR codes straight off the screen, read on your Mac. |
+| **Dictation**<br>hold <kbd>fn</kbd> | Speak, let go, and the text lands where you were typing. Use Apple's on-device engine, offline Parakeet or Cohere models, or your own OpenAI-compatible key. |
+| **Clipboard history**<br><kbd>⇧ ⌘ V</kbd> | Text, links, images and files: searchable, pinnable, encrypted on disk. Password-manager copies are never written to disk. |
 
-Everything sits behind one small panel (<kbd>⌥ Space</kbd>): start typing to search all of it. Panels use Liquid Glass on macOS 26 and later, and turn solid with Reduce Transparency.
+<kbd>⌥ Space</kbd> opens the panel; start typing to search all of it. Every shortcut can be changed in Settings.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/clipboard-light.webp">
+    <img src="docs/assets/clipboard-dark.webp" width="100%" alt="Clipboard history: a searchable list of recent clips with the app each came from, a preview, and paste, pin and delete actions">
+  </picture>
+</p>
 
 ## Install
 
-1. Download `Kestrel-<version>.zip` from [Releases](https://github.com/iamkunal9/kestrel/releases/latest) and move **Kestrel.app** to Applications.
-2. First launch: macOS blocks it because it isn't notarized yet. Open **System Settings › Privacy & Security** and click **Open Anyway**.
-3. That's it. Kestrel updates itself, and every update is signature-checked before it installs.
+1. [Download the latest zip](https://github.com/iamkunal9/kestrel/releases/latest) and move **Kestrel.app** to Applications.
+2. Open it. macOS blocks the first launch because the app isn't notarized yet: go to **System Settings › Privacy & Security** and click **Open Anyway**.
+3. Done. Kestrel updates itself, and every update is signature-checked before it installs.
 
-Needs macOS 14 or later on Apple silicon.
-
-## Shortcuts
-
-| | |
-|---|---|
-| <kbd>⌥ Space</kbd> | Open Kestrel |
-| <kbd>⌘ Space</kbd> | Launcher (turn off Spotlight's shortcut first) |
-| <kbd>⌘ ⇧ V</kbd> | Clipboard quick paste |
-| <kbd>⇧ ⌘ 2</kbd> / <kbd>⇧ ⌘ 1</kbd> | Capture area / full screen |
-| <kbd>⌃ ⌥ ⌘ O</kbd> | Copy text or QR from the screen |
-| Hold <kbd>fn</kbd> | Dictate, release to paste |
-
-All of them can be changed in Settings.
+To use <kbd>⌘ Space</kbd>, turn off Spotlight's shortcut first. The launcher skips hidden files and build folders, and searches Desktop, Documents and Downloads only once you allow it.
 
 ## Privacy
 
-No account, no analytics, no telemetry. Nothing leaves your Mac unless you choose cloud dictation; the only other traffic is a daily update check and model downloads you start yourself. Details on permissions, what is stored where, and how to uninstall: [docs/privacy.md](docs/privacy.md).
+Nothing leaves your Mac unless you choose cloud dictation. The only other traffic is a daily update check, which you can turn off, and speech model downloads you start yourself. Permissions, what is stored where, and how to uninstall: [docs/privacy.md](docs/privacy.md).
 
 ## Build from source
 
