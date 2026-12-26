@@ -232,6 +232,48 @@ pub mod update {
     }
 }
 
+pub mod dim {
+    use crate::PlatformError;
+
+    pub struct Dimmed;
+    impl Dimmed {
+        pub fn start(_: f32) -> Result<Self, PlatformError> {
+            Err(PlatformError("dimming is macOS only".into()))
+        }
+        pub fn set_level(&mut self, _: f32) {}
+        pub fn brightened(&self) -> bool {
+            false
+        }
+    }
+    pub struct RealInputWatch;
+    impl RealInputWatch {
+        pub fn start(_: async_channel::Sender<()>) -> Self {
+            Self
+        }
+    }
+    pub fn supported() -> bool {
+        false
+    }
+    pub fn seconds_since_any_input() -> f64 {
+        0.
+    }
+    pub fn sees_keys() -> bool {
+        false
+    }
+    pub fn can_tell_agents_apart() -> bool {
+        false
+    }
+    pub fn screen_wanted_by_other_app() -> bool {
+        false
+    }
+    pub fn restore_leftover() -> bool {
+        false
+    }
+    pub fn helper_main_if_requested() -> Option<i32> {
+        None
+    }
+}
+
 pub mod lid {
     use crate::PlatformError;
     use std::path::{Path, PathBuf};

@@ -66,7 +66,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0064](0064-signed-self-updater.md) | Signed self-updater: P-256 manifest signature, same-signer code check, atomic swap | Accepted | 2026-12-20 |
 | [0065](0065-resume-keep-awake-after-restart.md) | Resume a manual Keep Awake session after Kestrel restarts | Accepted | 2026-12-20 |
 | [0066](0066-closed-lid-mode-sudoers-rule.md) | Closed-lid mode through a one-time sudoers rule with a crash watchdog; user Quit ends a saved session | Accepted | 2026-12-20 |
-| [0067](0067-display-off-with-lid-closed.md) | Turn the display off while the lid is closed in closed-lid mode | Accepted | 2026-12-20 |
+| [0067](0067-display-off-with-lid-closed.md) | Turn the display off while the lid is closed in closed-lid mode | Superseded by 0078 | 2026-12-20 |
 | [0068](0068-local-speech-engine-tstt.md) | Local speech engine: vendored tstt (Parakeet, Cohere Nano) replaces whisper-rs | Accepted | 2026-12-20 |
 | [0069](0069-release-workflow-on-tags.md) | Releases built and signed by a tag-triggered GitHub workflow; push CI is lint/test/licences only | Accepted | 2026-12-20 |
 | [0070](0070-no-redirects-for-secrets-and-pid-start-leases.md) | Security hardening: no redirects for cloud dictation; closed-lid lease names one process (pid + start time) | Accepted | 2026-12-21 |
@@ -77,6 +77,7 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0075](0075-visual-overhaul-shared-chrome-tool-hues-launcher-actions.md) | Visual overhaul: fill instead of borders, one hue per tool, shared action bar, launcher suggestions and ⌘K actions | Accepted | 2026-12-23 |
 | [0076](0076-glass-panels-system-font-one-row-per-tool.md) | Glass panels: one native glass sheet per transient window, ink tokens, system font, one row per tool | Accepted | 2026-12-23 |
 | [0077](0077-menu-bar-panel-three-groups.md) | Menu-bar panel: Keep Awake group, a strip of quick actions, recent items | Accepted | 2026-12-23 |
+| [0078](0078-dim-instead-of-display-off.md) | Dim the screen and turn the keyboard light off while nobody is at the Mac, instead of turning the display off | Accepted | 2026-12-26 |
 
 ## Known decisions without an ADR yet
 - Settled on 2026-12-19 with the user's "use the recommended defaults": cloud voice provider (ADR-0032), clipboard persistence default (ADR-0024), Globe-key onboarding (ADR-0033), product name (ADR-0007).

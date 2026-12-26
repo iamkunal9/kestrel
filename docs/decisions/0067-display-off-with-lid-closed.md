@@ -1,6 +1,6 @@
 # 0067. Turn the display off while the lid is closed in closed-lid mode
 
-- **Status:** Accepted
+- **Status:** Superseded by 0078
 - **Date:** 2026-12-20
 
 ## Context

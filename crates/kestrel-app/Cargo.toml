@@ -25,7 +25,7 @@ dev-shaders = ["gpui_platform/runtime_shaders"]
 # Environment-variable QA hooks (KESTREL_OPEN, KESTREL_SCROLL_BENCH, KESTREL_RENDER_TIMING,
 # KESTREL_CAPTURE_*) in release builds. Always on in debug builds; dropped, like
 # dev-shaders, by bundle/CI builds that pass an explicit feature list (ADR-0061).
-dev-hooks = ["kestrel-ui/dev-hooks", "kestrel-mod-capture?/dev-hooks", "kestrel-mod-voice?/dev-hooks", "kestrel-mod-launcher?/dev-hooks"]
+dev-hooks = ["kestrel-ui/dev-hooks", "kestrel-mod-awake?/dev-hooks", "kestrel-mod-capture?/dev-hooks", "kestrel-mod-voice?/dev-hooks", "kestrel-mod-launcher?/dev-hooks"]
 
 [dependencies]
 gpui.workspace = true

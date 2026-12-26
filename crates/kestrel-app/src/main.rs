@@ -54,6 +54,11 @@ fn main() {
     if let Some(code) = kestrel_mod_capture::worker_main_if_requested() {
         std::process::exit(code)
     }
+    // `kestrel --restore-screen <pid>`: waits for that Kestrel to exit and undims the screen
+    // if it died while dimmed (ADR-0078).
+    if let Some(code) = kestrel_platform::dim::helper_main_if_requested() {
+        std::process::exit(code)
+    }
     // `kestrel --launcher-index <file> <config>`: builds the launcher's file index in a
     // short-lived helper so the crawl's heap never lives in the app (ADR-0073).
     #[cfg(feature = "launcher")]

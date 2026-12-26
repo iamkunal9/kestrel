@@ -15,5 +15,12 @@ log.workspace = true
 async-channel.workspace = true
 serde.workspace = true
 
+[dev-dependencies]
+serde_json.workspace = true
+
+[features]
+# QA env hooks (`KESTREL_DIM_AFTER`), ADR-0061.
+dev-hooks = []
+
 [lints]
 workspace = true

@@ -1,5 +1,6 @@
 pub mod capture;
 pub mod clipboard;
+pub mod dim;
 mod displays;
 pub mod fn_tap;
 pub mod fsindex;

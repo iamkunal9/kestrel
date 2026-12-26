@@ -29,7 +29,7 @@ About 12 MB of memory. No CPU while idle. No account, no telemetry, no webview: 
 | Tool | What it does |
 |---|---|
 | **Launcher**<br><kbd>⌘ Space</kbd> | Finds apps, files, folders and commands as you type. It has its own index of file names (never contents), so it works even with Spotlight indexing off. |
-| **Keep awake**<br>from the panel | For 15 minutes, an hour, forever, while an app runs or until a download finishes. The screen can still turn off to save power, and an optional mode keeps going with the lid shut. |
+| **Keep awake**<br>from the panel | For 15 minutes, an hour, forever, while an app runs or until a download finishes. The screen dims, or turns off, while you’re away, and an optional mode keeps going with the lid shut. |
 | **Screenshots**<br><kbd>⇧ ⌘ 2</kbd> area<br><kbd>⇧ ⌘ 1</kbd> screen<br><kbd>⌃ ⌥ ⌘ O</kbd> text | Annotate, pin, and blur API keys and emails before you share. Copy text or QR codes straight off the screen, read on your Mac. |
 | **Dictation**<br>hold <kbd>fn</kbd> | Speak, let go, and the text lands where you were typing. Use Apple's on-device engine, offline Parakeet or Cohere models, or your own OpenAI-compatible key. |
 | **Clipboard history**<br><kbd>⇧ ⌘ V</kbd> | Text, links, images and files: searchable, pinnable, encrypted on disk. Password-manager copies are never written to disk. |

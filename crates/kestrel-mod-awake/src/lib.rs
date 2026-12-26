@@ -6,6 +6,7 @@
 //! observers only while armed (plus a 10 s process scan only when CLI names are listed);
 //! a download session stats its file every 5 s only while it runs.
 
+mod dim;
 mod lid;
 mod triggers;
 mod view;
@@ -218,13 +219,40 @@ fn parse_minutes(s: &str) -> Option<u32> {
         .then_some(mins as u32)
 }
 
+/// The screen and keyboard light while a session runs and nobody is at the Mac.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WhenAway {
+    /// Very dark but awake and unlocked, so apps driven by agents keep working.
+    Dim,
+    /// Display off after the Mac's own delay; may lock the Mac.
+    Off,
+    /// Leave the screen alone.
+    On,
+}
+
+impl WhenAway {
+    pub const ALL: [WhenAway; 3] = [WhenAway::Dim, WhenAway::Off, WhenAway::On];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            WhenAway::Dim => "Dim",
+            WhenAway::Off => "Off",
+            WhenAway::On => "On",
+        }
+    }
+}
+
 /// Persisted under `modules.awake` in settings.json.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AwakeSettings {
     pub default_preset: Preset,
-    /// Let the display (and keyboard backlight) turn off after the Mac's own idle delay
-    /// while a session keeps the system awake.
+    /// What the screen does while nobody is at the Mac (ADR-0078). `None` until chosen;
+    /// read it with [`AwakeSettings::when_away`].
+    pub when_away: Option<WhenAway>,
+    /// Up to 0.1.4: the only choice was "off when idle" or "on". Still written, so an
+    /// older Kestrel reads something close.
     pub allow_display_sleep: bool,
     /// Custom session in `Preset::spec` form, e.g. `"2h"` or `"until 18:00"`.
     pub custom: String,
@@ -267,6 +295,7 @@ impl Default for AwakeSettings {
     fn default() -> Self {
         Self {
             default_preset: Preset::Minutes(60),
+            when_away: None,
             allow_display_sleep: false,
             custom: "2h".into(),
             battery_guard: true,
@@ -285,6 +314,15 @@ impl Default for AwakeSettings {
 }
 
 impl AwakeSettings {
+    /// Someone who had turned "screen off when idle" on keeps it; everyone else dims.
+    pub fn when_away(&self) -> WhenAway {
+        self.when_away.unwrap_or(if self.allow_display_sleep {
+            WhenAway::Off
+        } else {
+            WhenAway::Dim
+        })
+    }
+
     /// The custom choice; malformed hand-edited values fall back to 2 hours.
     pub fn custom_preset(&self) -> Preset {
         Preset::parse(&self.custom).unwrap_or(Preset::Minutes(120))
@@ -341,14 +379,19 @@ pub(crate) fn set_closed_lid(on: bool, cx: &mut App) {
     begin(st.reason, left, cx);
 }
 
-/// Let the display sleep when idle, or hold it on; a running session follows at once.
-pub(crate) fn set_allow_display_sleep(on: bool, cx: &mut App) {
-    set_awake_settings(cx, |s| s.allow_display_sleep = on);
+/// Choose what the screen does while nobody is there; a running session follows at once.
+pub(crate) fn set_when_away(choice: WhenAway, cx: &mut App) {
+    set_awake_settings(cx, |s| {
+        s.when_away = Some(choice);
+        s.allow_display_sleep = choice == WhenAway::Off;
+    });
+    dim::undim(cx);
     let Some(s) = cx.default_global::<AwakeState>().session.as_mut() else {
         return;
     };
-    s.wants_display = !on;
-    if on {
+    s._dim = None;
+    s.wants_display = choice != WhenAway::Off;
+    if !s.wants_display {
         s.display = None;
     } else if s.display.is_none() {
         match AwakeAssertion::acquire(AwakeMode::DisplayOnly, ASSERTION_NAME) {
@@ -358,6 +401,29 @@ pub(crate) fn set_allow_display_sleep(on: bool, cx: &mut App) {
                 set_notice(e.to_string(), cx);
             }
         }
+    }
+    let task = dim::start(cx);
+    if let Some(s) = cx.default_global::<AwakeState>().session.as_mut() {
+        s._dim = task;
+    }
+}
+
+/// One line under the choice: what will happen, in the Mac's own terms.
+pub(crate) fn when_away_note(choice: WhenAway, delays: Option<DisplaySleep>) -> String {
+    match choice {
+        WhenAway::Dim if !kestrel_platform::dim::supported() => {
+            "This Mac has no built-in screen to dim, so the screen stays on".into()
+        }
+        WhenAway::Dim if !kestrel_platform::dim::can_tell_agents_apart() => {
+            "Nearly dark but unlocked, so agents can use your apps. Allow Accessibility so their clicks don't light it up"
+                .into()
+        }
+        WhenAway::Dim => {
+            "Nearly dark, keyboard light off, but unlocked: agents can use your apps, and so can anyone who sits down"
+                .into()
+        }
+        WhenAway::Off => display_sleep_note(delays),
+        WhenAway::On => "The screen stays at your brightness for the whole session".into(),
     }
 }
 
@@ -420,6 +486,10 @@ struct Session {
     /// Display hold, separate so it can be let go while the lid is closed (ADR-0067).
     display: Option<AwakeAssertion>,
     wants_display: bool,
+    /// The screen is dimmed right now; dropping the session restores it (ADR-0078).
+    dimmed: Option<kestrel_platform::dim::Dimmed>,
+    lid_closed: bool,
+    _dim: Option<Task<()>>,
     _tasks: Vec<Task<()>>,
     _battery: Option<PowerSourceWatch>,
     _wake: Option<kestrel_platform::WakeWatch>,
@@ -484,7 +554,7 @@ pub fn start(preset: Preset, cx: &mut App) {
 fn begin(reason: Reason, duration: Option<Duration>, cx: &mut App) {
     end(None, cx);
     let prefs = awake_settings(cx);
-    let wants_display = !prefs.allow_display_sleep;
+    let wants_display = prefs.when_away() != WhenAway::Off;
     let acquired = AwakeAssertion::acquire(AwakeMode::SystemOnly, ASSERTION_NAME).and_then(|a| {
         let display = wants_display
             .then(|| AwakeAssertion::acquire(AwakeMode::DisplayOnly, ASSERTION_NAME))
@@ -562,28 +632,39 @@ fn begin(reason: Reason, duration: Option<Duration>, cx: &mut App) {
         _assertion: assertion,
         display,
         wants_display,
+        dimmed: None,
+        lid_closed: false,
+        _dim: None,
         _tasks: tasks,
         _battery: battery,
         _wake: wake,
         _lid: lid_slot,
     });
+    let dimming = dim::start(cx);
+    if let Some(s) = cx.default_global::<AwakeState>().session.as_mut() {
+        s._dim = dimming;
+    }
     kestrel_platform::set_status_item_active(true);
     cx.refresh_windows();
 }
 
 const ASSERTION_NAME: &str = "Kestrel Keep Awake";
 
-/// Closed-lid mode saw the lid move (ADR-0067). Closed with no external display: let the
-/// display go and turn it off now (the keyboard backlight follows). Opened: hold it again.
+/// Closed-lid mode saw the lid move. Closed with no external display: turn the display off
+/// if that is the user's choice (ADR-0067), otherwise keep it awake with the backlight and
+/// keyboard light off, so agents can still use the screen (ADR-0078). Opened: undo it.
 pub(crate) fn lid_moved(closed: bool, cx: &mut App) {
     let Some(s) = cx.default_global::<AwakeState>().session.as_mut() else {
         return;
     };
-    if closed {
-        if kestrel_platform::lid::external_display_active() {
-            return; // a monitor is in use: leave it alone
-        }
-        s.display = None;
+    if closed && kestrel_platform::lid::external_display_active() {
+        return; // a monitor is in use: leave it alone
+    }
+    s.lid_closed = closed;
+    if closed && s.wants_display {
+        log::info!("closed lid: lid closed, screen dark but awake");
+        dim::lid_closed(cx);
+    } else if closed {
         log::info!("closed lid: lid closed, turning the display off");
         cx.background_spawn(async {
             if let Err(e) = kestrel_platform::lid::sleep_displays_now() {
@@ -591,11 +672,9 @@ pub(crate) fn lid_moved(closed: bool, cx: &mut App) {
             }
         })
         .detach();
-    } else if s.wants_display && s.display.is_none() {
-        log::info!("closed lid: lid opened, holding the display again");
-        s.display = AwakeAssertion::acquire(AwakeMode::DisplayOnly, ASSERTION_NAME)
-            .map_err(|e| log::warn!("keep awake: {e}"))
-            .ok();
+    } else {
+        log::info!("closed lid: lid opened");
+        dim::undim(cx);
     }
 }
 
@@ -982,6 +1061,15 @@ impl Module for AwakeModule {
 
     fn activate(&self, cx: &mut App) {
         lid::clean_up_stale();
+        if kestrel_platform::dim::restore_leftover() {
+            log::info!("dim: restored brightness left by an earlier run");
+        }
+        // Updates, logouts and shutdowns skip `quit_requested`: undim there too.
+        cx.on_app_quit(|cx| {
+            dim::undim(cx);
+            async {}
+        })
+        .detach();
         resume_saved(cx);
         sync_app_trigger(cx);
         refresh_battery(cx);
@@ -1206,6 +1294,24 @@ mod tests {
         assert_eq!(timed.remaining(400), Some(Some(Duration::from_secs(600))));
         assert_eq!(timed.remaining(1_000), None);
         assert_eq!(timed.remaining(2_000), None);
+    }
+
+    #[test]
+    fn screen_choice_carries_over_from_older_settings() {
+        let read = |json: &str| -> AwakeSettings { serde_json::from_str(json).unwrap() };
+        assert_eq!(read("{}").when_away(), WhenAway::Dim);
+        assert_eq!(
+            read(r#"{"allow_display_sleep":false}"#).when_away(),
+            WhenAway::Dim
+        );
+        assert_eq!(
+            read(r#"{"allow_display_sleep":true}"#).when_away(),
+            WhenAway::Off
+        );
+        assert_eq!(
+            read(r#"{"allow_display_sleep":true,"when_away":"dim"}"#).when_away(),
+            WhenAway::Dim
+        );
     }
 
     #[test]

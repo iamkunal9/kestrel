@@ -1,9 +1,9 @@
 //! Popover card and settings pane (designs: QuipBarMenuPopover, QuipBarSettingsKeepAwake).
 
 use crate::{
-    Preset, Reason, add_watched_app, app_trigger_state, awake_settings, display_name,
-    display_sleep_for_ui, display_sleep_note, is_cli, notice, set_allow_display_sleep,
-    set_awake_settings, start, start_download_picker, status, status_text,
+    Preset, Reason, WhenAway, add_watched_app, app_trigger_state, awake_settings, display_name,
+    display_sleep_for_ui, is_cli, notice, set_awake_settings, set_when_away, start,
+    start_download_picker, status, status_text, when_away_note,
 };
 use gpui::{
     AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString,
@@ -41,7 +41,7 @@ pub fn card_view(cx: &mut App) -> AnyElement {
         }
     };
     let prefs = awake_settings(cx);
-    let screen_off = prefs.allow_display_sleep;
+    let away = prefs.when_away();
     // Shortest to longest; the custom length may repeat a quick one.
     let mut lengths = vec![Preset::Minutes(15), Preset::Minutes(60)];
     let custom = prefs.custom_preset();
@@ -95,16 +95,13 @@ pub fn card_view(cx: &mut App) -> AnyElement {
         .when(on, |d| {
             d.child(
                 div()
-                    .id("awake-card-display-sleep")
                     .h(px(SCREEN_ROW_H))
                     .pt(px(CARD_GAP))
                     .flex()
                     .items_center()
                     .justify_between()
-                    .cursor_pointer()
-                    .on_click(move |_, _, cx| set_allow_display_sleep(!screen_off, cx))
-                    .child(muted(&t, "Turn screen off when idle"))
-                    .child(switch(&t, screen_off, true)),
+                    .child(muted(&t, "Screen when away"))
+                    .child(away_choice(&t, "awake-card-away", away)),
             )
         })
         .into_any_element()
@@ -113,8 +110,20 @@ pub fn card_view(cx: &mut App) -> AnyElement {
 const CARD_PAD: f32 = 10.;
 const CARD_HEAD_H: f32 = 38.;
 const CARD_GAP: f32 = 8.;
-/// The "Turn screen off when idle" line, with the gap above it.
-const SCREEN_ROW_H: f32 = 34.;
+/// The "Screen when away" line, with the gap above it.
+const SCREEN_ROW_H: f32 = 36.;
+const AWAY_W: f32 = 144.;
+
+/// Dim / Off / On.
+fn away_choice(t: &Theme, id: &'static str, current: WhenAway) -> gpui::Div {
+    segments(t)
+        .w(px(AWAY_W))
+        .flex_none()
+        .children(WhenAway::ALL.into_iter().enumerate().map(|(i, w)| {
+            segment(t, (id, i), w.label(), current == w)
+                .on_click(move |_, _, cx| set_when_away(w, cx))
+        }))
+}
 
 pub fn card_height(on: bool) -> f32 {
     let track = f32::from(chrome::SEGMENT_H) + 4.;
@@ -391,23 +400,16 @@ pub fn pane_view(window: &mut Window, cx: &mut App) -> AnyElement {
         .child(
             list_group(&t)
                 .child(
-                    div()
-                        .id("awake-display-sleep")
-                        .cursor_pointer()
-                        .on_click(|_, _, cx| {
-                            let on = !awake_settings(cx).allow_display_sleep;
-                            set_allow_display_sleep(on, cx)
-                        })
-                        .child(rule_row(
-                            &t,
-                            true,
-                            "Turn the screen off when idle, keep the Mac working",
-                            vec![
-                                muted(&t, display_sleep_note(display_sleep_for_ui(cx)))
-                                    .into_any_element(),
-                            ],
-                            switch(&t, prefs.allow_display_sleep, true),
-                        )),
+                    rule_row(
+                        &t,
+                        true,
+                        "Screen while you're away",
+                        vec![
+                            muted(&t, when_away_note(prefs.when_away(), display_sleep_for_ui(cx)))
+                                .into_any_element(),
+                        ],
+                        away_choice(&t, "awake-away", prefs.when_away()),
+                    ),
                 )
                 .child({
                     let (installed, busy, error) = crate::lid::ui(cx);

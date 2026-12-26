@@ -982,6 +982,68 @@ pub mod fsindex {
     }
 }
 
+/// Dim the built-in screen and turn the keyboard light off while the display stays awake
+/// (ADR-0078).
+pub mod dim {
+    use super::*;
+
+    /// Dimmed while alive; dropping it restores the earlier brightness.
+    pub struct Dimmed(imp::dim::Dimmed);
+
+    impl Dimmed {
+        /// `level` is 0.0 (backlight off) to 1.0; never brightens the screen.
+        pub fn start(level: f32) -> Result<Self, PlatformError> {
+            imp::dim::Dimmed::start(level).map(Self)
+        }
+        pub fn set_level(&mut self, level: f32) {
+            self.0.set_level(level)
+        }
+        /// Someone turned the brightness up while it was dimmed.
+        pub fn brightened(&self) -> bool {
+            self.0.brightened()
+        }
+    }
+
+    /// Sends `()` for real keyboard, mouse and trackpad input, not for simulated input.
+    /// Main thread only; stops when dropped.
+    pub struct RealInputWatch(#[allow(dead_code)] imp::dim::RealInputWatch);
+
+    impl RealInputWatch {
+        pub fn start(events: async_channel::Sender<()>) -> Self {
+            Self(imp::dim::RealInputWatch::start(events))
+        }
+    }
+
+    /// Whether this Mac has a built-in screen we can dim.
+    pub fn supported() -> bool {
+        imp::dim::supported()
+    }
+    /// Seconds since any input, simulated input included.
+    pub fn seconds_since_any_input() -> f64 {
+        imp::dim::seconds_since_any_input()
+    }
+    /// Whether [`RealInputWatch`] sees key presses right now.
+    pub fn sees_keys() -> bool {
+        imp::dim::sees_keys()
+    }
+    /// Whether simulated input can be told from real input (Accessibility granted).
+    pub fn can_tell_agents_apart() -> bool {
+        imp::dim::can_tell_agents_apart()
+    }
+    /// Another app keeps the screen on (video, call). Blocks for a process spawn.
+    pub fn screen_wanted_by_other_app() -> bool {
+        imp::dim::screen_wanted_by_other_app()
+    }
+    /// Restore brightness left dimmed by a Kestrel that died; true if there was any.
+    pub fn restore_leftover() -> bool {
+        imp::dim::restore_leftover()
+    }
+    /// Runs the crash helper when launched as one; returns its exit code.
+    pub fn helper_main_if_requested() -> Option<i32> {
+        imp::dim::helper_main_if_requested()
+    }
+}
+
 pub mod lid {
     use super::*;
     use std::path::Path;

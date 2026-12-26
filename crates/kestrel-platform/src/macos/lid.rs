@@ -229,7 +229,7 @@ use core_foundation::runloop::{
     CFRunLoop, CFRunLoopSource, CFRunLoopSourceRef, kCFRunLoopCommonModes,
 };
 use core_foundation::string::{CFString, CFStringRef};
-use std::ffi::{c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
@@ -264,31 +264,34 @@ unsafe extern "C" {
 /// iokit_family_msg(sub_iokit_powermanagement, 0x100); the argument's bit 0 is "closed".
 const MSG_CLAMSHELL_STATE_CHANGE: u32 = 0xE003_4100;
 
-fn root_domain() -> Option<u32> {
+fn service(name: &CStr) -> Option<u32> {
     // SAFETY: IOServiceMatching returns a dictionary that IOServiceGetMatchingService
     // consumes; a zero service means not found.
-    let s =
-        unsafe { IOServiceGetMatchingService(0, IOServiceMatching(c"IOPMrootDomain".as_ptr())) };
+    let s = unsafe { IOServiceGetMatchingService(0, IOServiceMatching(name.as_ptr())) };
     (s != 0).then_some(s)
+}
+
+fn root_domain() -> Option<u32> {
+    service(c"IOPMrootDomain")
+}
+
+/// One property of an IOKit service.
+pub(super) fn registry_property(name: &CStr, key: &CFString) -> Option<CFType> {
+    let s = service(name)?;
+    // SAFETY: Create-rule property (or null), wrapped so it is released; service released
+    // after.
+    unsafe {
+        let v = IORegistryEntryCreateCFProperty(s, key.as_concrete_TypeRef(), std::ptr::null(), 0);
+        IOObjectRelease(s);
+        (!v.is_null()).then(|| CFType::wrap_under_create_rule(v))
+    }
 }
 
 /// Whether the built-in lid is closed right now (false on Macs without one).
 pub fn lid_closed() -> bool {
-    let Some(root) = root_domain() else {
-        return false;
-    };
-    let key = CFString::new("AppleClamshellState");
-    // SAFETY: Create-rule property (or null), wrapped so it is released; root released after.
-    unsafe {
-        let v =
-            IORegistryEntryCreateCFProperty(root, key.as_concrete_TypeRef(), std::ptr::null(), 0);
-        let closed = (!v.is_null())
-            .then(|| CFType::wrap_under_create_rule(v))
-            .and_then(|v| v.downcast::<CFBoolean>())
-            .is_some_and(bool::from);
-        IOObjectRelease(root);
-        closed
-    }
+    registry_property(c"IOPMrootDomain", &CFString::new("AppleClamshellState"))
+        .and_then(|v| v.downcast::<CFBoolean>())
+        .is_some_and(bool::from)
 }
 
 /// Whether any display other than the built-in one is on (closed-lid with a monitor).
