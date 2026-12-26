@@ -2502,7 +2502,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-app"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -2522,7 +2522,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -2530,7 +2530,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-mod-awake"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-channel",
  "gpui",
@@ -2545,7 +2545,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-mod-capture"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-channel",
  "gpui",
@@ -2562,7 +2562,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-mod-clipboard"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-channel",
  "chacha20poly1305",
@@ -2579,7 +2579,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-mod-launcher"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-channel",
  "gpui",
@@ -2597,7 +2597,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-mod-voice"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -2614,7 +2614,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-module-api"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "gpui",
  "kestrel-core",
@@ -2626,7 +2626,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-platform"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "async-channel",
  "block2 0.6.2",
@@ -2646,7 +2646,7 @@ dependencies = [
 
 [[package]]
 name = "kestrel-ui"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "anyhow",
  "gpui",
