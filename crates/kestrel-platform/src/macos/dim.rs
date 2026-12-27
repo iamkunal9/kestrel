@@ -287,7 +287,8 @@ impl Dimmed {
     pub fn start(level: f32) -> Result<Self, PlatformError> {
         let screen = screen_level()
             .ok_or_else(|| PlatformError("this Mac's screen brightness can't be set".into()))?;
-        let keyboard = Keyboard::find();
+        let keyboard = Keyboard::find()
+            .filter(|k| keyboard_level_is_the_users(super::lid::lid_closed(), k.level()));
         let saved = Saved {
             screen,
             screen_auto: screen_auto() == Some(true),
@@ -356,6 +357,13 @@ impl Drop for Dimmed {
             let _ = h.wait();
         }
     }
+}
+
+/// macOS switches the keys off by itself when the lid closes, and then reports level 0.
+/// Saving that and putting it back later would leave the keyboard dark for good, so a
+/// keyboard that is off already is left to macOS.
+fn keyboard_level_is_the_users(lid_closed: bool, level: f32) -> bool {
+    !lid_closed && level > 0.
 }
 
 fn spawn_helper() -> std::io::Result<Child> {
@@ -547,6 +555,15 @@ mod tests {
         for bad in ["", "x", "7 true", "-1 true 0.2 true", "NaN true", "0.5"] {
             assert_eq!(parse_saved(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn a_keyboard_macos_switched_off_is_left_alone() {
+        assert!(keyboard_level_is_the_users(false, 0.96));
+        assert!(!keyboard_level_is_the_users(false, 0.));
+        // Just after the lid closed the light may still be fading.
+        assert!(!keyboard_level_is_the_users(true, 0.));
+        assert!(!keyboard_level_is_the_users(true, 0.4));
     }
 
     #[test]
