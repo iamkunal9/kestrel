@@ -26,6 +26,17 @@ pub fn reduce_transparency() -> bool {
     }
 }
 
+/// System Settings › Accessibility › Motion › Reduce motion.
+pub fn reduce_motion() -> bool {
+    // SAFETY: plain property read on the shared workspace.
+    unsafe {
+        msg_send![
+            &NSWorkspace::sharedWorkspace(),
+            accessibilityDisplayShouldReduceMotion
+        ]
+    }
+}
+
 pub fn attach(ns_view: *mut c_void, radius: f32, dark: bool) -> PanelBacking {
     let Some(_mtm) = MainThreadMarker::new() else {
         return PanelBacking::Solid;
@@ -92,13 +103,11 @@ const FADE_SECS: f64 = 0.12;
 fn fade_in(view: &NSView) {
     // SAFETY: documented AppKit calls on a live view's window, on the main thread.
     unsafe {
-        let ws = NSWorkspace::sharedWorkspace();
-        let still: bool = msg_send![&ws, accessibilityDisplayShouldReduceMotion];
         let window: Option<Retained<AnyObject>> = msg_send![view, window];
         let (Some(window), Some(ctx)) = (window, AnyClass::get(c"NSAnimationContext")) else {
             return;
         };
-        if still {
+        if reduce_motion() {
             return;
         }
         let _: () = msg_send![&window, setAlphaValue: 0f64];

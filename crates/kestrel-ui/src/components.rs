@@ -1,11 +1,12 @@
 //! Shared building blocks matching the Stitch components (badge, button, card, keycap,
 //! tabs, rows). Stateless functions: callers attach behavior (`on_click`) themselves.
 
-use crate::theme::{HAIRLINE, Hue, chrome, radius, space};
+use crate::theme::{HAIRLINE, Hue, chrome, motion, radius, space};
 use crate::{Theme, Typography, icon_path};
 use gpui::{
-    Div, ElementId, Hsla, InteractiveElement, ParentElement, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Svg, div, prelude::FluentBuilder, px, svg,
+    AnimationExt, Div, ElementId, Hsla, InteractiveElement, ParentElement, SharedString,
+    SpringAnimation, Stateful, StatefulInteractiveElement, Styled, Svg, div,
+    prelude::FluentBuilder, px, svg,
 };
 
 /// Monochrome icon tinted with `color`.
@@ -509,10 +510,31 @@ pub fn list_row(t: &Theme, first: bool) -> Div {
         })
 }
 
-/// On/off switch, as in System Settings.
+/// On/off switch: a wide capsule knob that slides on a click (ADR-0080). The parent that
+/// handles the click needs an id, which keeps each switch's motion apart.
 pub fn switch(t: &Theme, on: bool, enabled: bool) -> Div {
     let c = t.colors;
-    let inset = (chrome::SWITCH_H - chrome::SWITCH_KNOB) / 2.;
+    let (track, knob) = if on {
+        (c.primary.into(), c.on_primary)
+    } else {
+        (c.switch_off.into(), Hue::glyph())
+    };
+    switch_shape(on, track, knob).when(!enabled, |d| d.opacity(0.4))
+}
+
+/// A panel switch that takes its tool's hue while on: for a state worth noticing.
+pub fn switch_live(t: &Theme, on: bool, hue: Hue) -> Div {
+    let track = if on {
+        hue.fill()
+    } else {
+        t.colors.switch_off.into()
+    };
+    switch_shape(on, track, Hue::glyph())
+}
+
+fn switch_shape(on: bool, track: gpui::Background, knob: gpui::Hsla) -> Div {
+    let inset = (chrome::SWITCH_H - chrome::SWITCH_KNOB_H) / 2.;
+    let travel = chrome::SWITCH_W - chrome::SWITCH_KNOB_W - inset * 2.;
     div()
         .flex()
         .flex_none()
@@ -521,18 +543,20 @@ pub fn switch(t: &Theme, on: bool, enabled: bool) -> Div {
         .h(chrome::SWITCH_H)
         .px(inset)
         .rounded_full()
-        .bg(if on {
-            c.primary
-        } else {
-            c.surface_container_high
-        })
-        .when(on, |d| d.justify_end())
-        .child(div().size(chrome::SWITCH_KNOB).rounded_full().bg(if on {
-            c.on_primary
-        } else {
-            c.on_surface_variant
-        }))
-        .when(!enabled, |d| d.opacity(0.4))
+        .bg(track)
+        .child(
+            div()
+                .w(chrome::SWITCH_KNOB_W)
+                .h(chrome::SWITCH_KNOB_H)
+                .rounded_full()
+                .bg(knob)
+                // At rest when it first appears; moves only when `on` changes.
+                .with_spring(
+                    "switch-knob",
+                    SpringAnimation::new(motion::SWITCH).to(if on { 1. } else { 0. }),
+                    move |d, at: f32| d.ml(travel * at),
+                ),
+        )
 }
 
 /// Section heading inside settings panes ("Transcription Engine"): quiet, so the rows

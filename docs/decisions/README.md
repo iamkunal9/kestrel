@@ -78,6 +78,8 @@ Immutable records of significant choices: what we chose, why, and why not each a
 | [0076](0076-glass-panels-system-font-one-row-per-tool.md) | Glass panels: one native glass sheet per transient window, ink tokens, system font, one row per tool | Accepted | 2026-12-23 |
 | [0077](0077-menu-bar-panel-three-groups.md) | Menu-bar panel: Keep Awake group, a strip of quick actions, recent items | Accepted | 2026-12-23 |
 | [0078](0078-dim-instead-of-display-off.md) | Dim the screen and turn the keyboard light off while nobody is at the Mac, instead of turning the display off | Accepted | 2026-12-26 |
+| [0079](0079-lid-switch-in-menu-bar-panel.md) | The closed-lid switch is also in the menu-bar panel | Accepted | 2026-12-31 |
+| [0080](0080-capsule-switch-live-hue.md) | Capsule switch, amber when it keeps the Mac awake with the lid closed | Accepted | 2026-12-31 |
 
 ## Known decisions without an ADR yet
 - Settled on 2026-12-19 with the user's "use the recommended defaults": cloud voice provider (ADR-0032), clipboard persistence default (ADR-0024), Globe-key onboarding (ADR-0033), product name (ADR-0007).

@@ -244,6 +244,9 @@ pub fn apply_accent_setting(cx: &mut App) {
     cx.set_global(kestrel_ui::theme::GlassSource(|| {
         !kestrel_platform::reduce_transparency()
     }));
+    cx.set_global(kestrel_ui::theme::StillSource(
+        kestrel_platform::reduce_motion,
+    ));
     use kestrel_ui::theme::{AccentSource, SystemAccent};
     let wanted = kestrel_module_api::settings_ref(cx).is_some_and(|s| s.use_system_accent);
     if wanted {

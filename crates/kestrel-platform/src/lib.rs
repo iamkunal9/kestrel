@@ -549,6 +549,10 @@ pub fn reduce_transparency() -> bool {
     imp::glass::reduce_transparency()
 }
 
+pub fn reduce_motion() -> bool {
+    imp::glass::reduce_motion()
+}
+
 // ---------------------------------------------------------------- overlay windows
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

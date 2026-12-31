@@ -41,6 +41,9 @@ pub mod glass {
     pub fn reduce_transparency() -> bool {
         true
     }
+    pub fn reduce_motion() -> bool {
+        false
+    }
     pub fn attach(_: *mut std::ffi::c_void, _: f32, _: bool) -> crate::PanelBacking {
         crate::PanelBacking::Solid
     }

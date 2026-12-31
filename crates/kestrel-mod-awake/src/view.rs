@@ -11,9 +11,9 @@ use gpui::{
 };
 use kestrel_ui::components::{
     ButtonKind, Tone, badge, button, choice_card, group, icon_tile, keycap, list_group, list_row,
-    muted, pane_header, section_title, segment, segments, switch, tool_tile,
+    muted, pane_header, section_title, segment, segments, switch, switch_live, tool_tile,
 };
-use kestrel_ui::theme::{chrome, space};
+use kestrel_ui::theme::{Hue, chrome, space};
 use kestrel_ui::{Theme, Typography};
 
 fn manual(cx: &App) -> Option<Preset> {
@@ -104,13 +104,34 @@ pub fn card_view(cx: &mut App) -> AnyElement {
                     .child(away_choice(&t, "awake-card-away", away)),
             )
         })
+        .when(on && crate::lid::in_panel(cx), |d| {
+            d.child(
+                div()
+                    .id("awake-card-lid")
+                    .h(px(SCREEN_ROW_H))
+                    .pt(px(CARD_GAP))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .cursor_pointer()
+                    .on_click(|_, _, cx| crate::lid::toggle(cx))
+                    .group("awake-card-lid")
+                    .child(
+                        // Lit while on: forgetting it drains a Mac in a bag.
+                        muted(&t, "Stay awake with lid closed")
+                            .when(prefs.closed_lid, |d| d.text_color(c.on_surface))
+                            .group_hover("awake-card-lid", move |s| s.text_color(c.on_surface)),
+                    )
+                    .child(switch_live(&t, prefs.closed_lid, Hue::Amber)),
+            )
+        })
         .into_any_element()
 }
 
 const CARD_PAD: f32 = 10.;
 const CARD_HEAD_H: f32 = 38.;
 const CARD_GAP: f32 = 8.;
-/// The "Screen when away" line, with the gap above it.
+/// The "Screen when away" and "Stay awake with lid closed" lines, each with the gap above it.
 const SCREEN_ROW_H: f32 = 36.;
 const AWAY_W: f32 = 144.;
 
@@ -125,9 +146,10 @@ fn away_choice(t: &Theme, id: &'static str, current: WhenAway) -> gpui::Div {
         }))
 }
 
-pub fn card_height(on: bool) -> f32 {
+/// `rows`: option lines under the track.
+pub fn card_height(rows: usize) -> f32 {
     let track = f32::from(chrome::SEGMENT_H) + 4.;
-    CARD_PAD * 2. + CARD_HEAD_H + CARD_GAP + track + if on { SCREEN_ROW_H } else { 0. }
+    CARD_PAD * 2. + CARD_HEAD_H + CARD_GAP + track + SCREEN_ROW_H * rows as f32
 }
 
 /// Bordered row with a title, optional note lines, and a trailing element.

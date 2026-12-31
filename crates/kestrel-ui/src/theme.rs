@@ -38,6 +38,8 @@ pub struct Palette {
     pub surface_container_low: Hsla,
     pub surface_container: Hsla,
     pub surface_container_high: Hsla,
+    /// Track of a switch that is off, under a white knob.
+    pub switch_off: Hsla,
     pub on_surface: Hsla,
     pub on_surface_variant: Hsla,
     pub outline: Hsla,
@@ -224,6 +226,7 @@ pub struct Ink {
     pub hover: f32,
     pub selected: f32,
     pub hairline: f32,
+    pub switch_off: f32,
     pub text: f32,
     pub text_secondary: f32,
     pub text_faint: f32,
@@ -242,6 +245,7 @@ impl Ink {
         hover: 0.08,
         selected: 0.14,
         hairline: 0.10,
+        switch_off: 0.24,
         text: 0.92,
         text_secondary: 0.74,
         text_faint: 0.50,
@@ -256,6 +260,7 @@ impl Ink {
         hover: 0.055,
         selected: 0.10,
         hairline: 0.10,
+        switch_off: 0.42,
         text: 0.88,
         text_secondary: 0.62,
         text_faint: 0.50,
@@ -293,6 +298,7 @@ impl Palette {
             surface_container_low: ink.of(ink.well),
             surface_container: ink.of(ink.hover),
             surface_container_high: ink.of(ink.selected),
+            switch_off: ink.of(ink.switch_off),
             on_surface: ink.of(ink.text),
             on_surface_variant: ink.of(ink.text_secondary),
             on_surface_faint: ink.of(ink.text_faint),
@@ -318,6 +324,11 @@ impl Palette {
 #[derive(Clone, Copy)]
 pub struct GlassSource(pub fn() -> bool);
 impl Global for GlassSource {}
+
+/// How the shell reads Reduce Motion, which GPUI does not do by itself.
+#[derive(Clone, Copy)]
+pub struct StillSource(pub fn() -> bool);
+impl Global for StillSource {}
 
 /// One quiet identity colour per tool, used only on its icon tile (ADR-0075). Everything
 /// that signals state or selection stays graphite.
@@ -388,9 +399,10 @@ pub mod chrome {
     pub const TILE_H: f32 = 54.;
     pub const TILE_SM: f32 = 22.;
     pub const TILE_MD: f32 = 28.;
-    pub const SWITCH_W: Pixels = px(30.);
-    pub const SWITCH_H: Pixels = px(18.);
-    pub const SWITCH_KNOB: Pixels = px(14.);
+    pub const SWITCH_W: Pixels = px(36.);
+    pub const SWITCH_H: Pixels = px(20.);
+    pub const SWITCH_KNOB_W: Pixels = px(20.);
+    pub const SWITCH_KNOB_H: Pixels = px(14.);
 }
 
 /// 4px-based spacing scale.
@@ -421,6 +433,8 @@ pub mod motion {
     pub const STATE_CHANGE: Duration = Duration::from_millis(100);
     pub const SURFACE_ENTER: Duration = Duration::from_millis(180);
     pub const SURFACE_EXIT: Duration = Duration::from_millis(120);
+    /// Switch knob: critically damped (no bounce), settles in about 0.15 s.
+    pub const SWITCH: gpui::SpringConfig = gpui::SpringConfig::new(1600., 80., 1.);
 }
 
 pub const HAIRLINE: Pixels = px(1.);
@@ -481,6 +495,8 @@ impl Theme {
         let glass = cx.try_global::<GlassSource>().is_some_and(|s| (s.0)());
         let theme = Self::resolve_with_accent(mode, cx.window_appearance(), accent, glass);
         cx.set_global(theme);
+        let still = cx.try_global::<StillSource>().is_some_and(|s| (s.0)());
+        cx.set_reduce_motion(still);
     }
 
     /// Re-resolve against the current system appearance (call when it changes).
@@ -601,6 +617,21 @@ mod contrast_tests {
                 // Selected rows use primary text only.
                 assert!(on(ink.selected, ink.text) >= 4.5, "{name} selected");
                 assert!(on(0.0, ink.text_faint) >= 3.0, "{name} faint");
+            }
+        }
+    }
+
+    /// The knob must be easy to tell from its track on any panel (WCAG 1.4.11).
+    #[test]
+    fn a_white_knob_shows_on_an_off_switch() {
+        for (ink, glass) in [(Ink::DARK, 0x8B8B8B), (Ink::LIGHT, 0x999999)] {
+            for base in [over(ink.tint.0, ink.tint.1, glass), ink.solid, 0xFFFFFF] {
+                if base == 0xFFFFFF && ink.color == 0xFFFFFF {
+                    continue; // white cards exist only in light mode
+                }
+                let track = over(ink.color, ink.switch_off, over(0xFFFFFF, ink.group, base));
+                let ratio = contrast(0xFFFFFF, track);
+                assert!(ratio >= 3.0, "{base:06X} {ratio}");
             }
         }
     }

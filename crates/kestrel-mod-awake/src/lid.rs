@@ -218,6 +218,12 @@ fn admin(install: bool, done: impl FnOnce(bool, &mut App) + 'static, cx: &mut Ap
     cx.default_global::<LidUi>()._task = Some(task);
 }
 
+/// Whether the panel offers the switch: only once the one-time setup is done, so nobody
+/// meets an admin prompt there (ADR-0079).
+pub(crate) fn in_panel(cx: &App) -> bool {
+    crate::awake_settings(cx).closed_lid || ui(cx).0 == Some(true)
+}
+
 /// Checkbox: turning on installs the rule first if needed (admin prompt).
 pub(crate) fn toggle(cx: &mut App) {
     let on = !crate::awake_settings(cx).closed_lid;

@@ -1061,6 +1061,7 @@ impl Module for AwakeModule {
 
     fn activate(&self, cx: &mut App) {
         lid::clean_up_stale();
+        lid::refresh(cx);
         if kestrel_platform::dim::restore_leftover() {
             log::info!("dim: restored brightness left by an earlier run");
         }
@@ -1095,7 +1096,10 @@ impl Module for AwakeModule {
     }
 
     fn card_height(&self, cx: &App) -> f32 {
-        view::card_height(status(cx).is_some())
+        view::card_height(match status(cx) {
+            None => 0,
+            Some(_) => 1 + usize::from(lid::in_panel(cx)),
+        })
     }
 
     fn settings_pane(&self, window: &mut Window, cx: &mut App) -> AnyElement {
